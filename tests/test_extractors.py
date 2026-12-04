@@ -287,6 +287,26 @@ def test_extract_markdown_takes_the_first_srcset_url_per_the_srcset_grammar():
     assert '<img src="https://docs.example.com/guide/kept.png" alt="Empty srcset">' in md
 
 
+def test_extract_markdown_keeps_escaped_tag_names_in_prose_literal():
+    html = """
+    <html><head><title>Docs</title></head><body><main>
+      <h1>The &lt;script&gt; element</h1>
+      <p>Wrap it in &lt;div class="x"&gt; when 1 &lt; 2, and write <code>&lt;br&gt;</code> in code.</p>
+      <p><img src="real.png" alt="Real"> and the text &lt;img src="fake.png"&gt;.</p>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html, url="https://docs.example.com/guide/")
+    meta = extract_page_metadata(html, md)
+    rewritten = rewrite_markdown_links(md, "https://docs.example.com/guide/", "", {})
+
+    assert md.startswith("# The \\<script> element\n")
+    assert 'Wrap it in \\<div class="x"> when 1 < 2, and write `<br>` in code.' in md
+    assert meta.title == "The <script> element"
+    assert '<img src="https://docs.example.com/guide/real.png" alt="Real">' in rewritten
+    assert 'the text \\<img src="fake.png">.' in rewritten
+
+
 def test_extract_markdown_handles_mdn_patterns():
     html = """
     <html><body>

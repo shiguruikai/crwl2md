@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from crwl2md.markdown_code import iter_lines_with_code_flag, sub_outside_code_spans
+from crwl2md.markdown_code import escape_html_tag_starts, iter_lines_with_code_flag, sub_outside_code_spans
 
 _LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 
@@ -81,3 +81,11 @@ def test_sub_outside_code_spans_treats_unclosed_backticks_as_plain_text():
     result = sub_outside_code_spans(_LINK_RE, _mark, line)
 
     assert result == "A stray ` backtick before <LINK>."
+
+
+def test_escape_html_tag_starts_escapes_only_text_that_could_open_raw_html():
+    text = "Use <script>, </div>, <!-- note -->, <?php, <https://example.com>, 1 < 2, and a <= b."
+
+    escaped = escape_html_tag_starts(text)
+
+    assert escaped == r"Use \<script>, \</div>, \<!-- note -->, \<?php, \<https://example.com>, 1 < 2, and a <= b."

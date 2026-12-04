@@ -13,7 +13,7 @@ from bs4.element import Comment, NavigableString, PageElement
 from markdownify import MarkdownConverter
 from pydantic import BaseModel
 
-from crwl2md.markdown_code import iter_lines_with_code_flag
+from crwl2md.markdown_code import escape_html_tag_starts, iter_lines_with_code_flag
 
 # Ordered from framework-specific content containers to generic HTML/ARIA landmarks:
 # - .theme-doc-markdown: Docusaurus article body (excludes breadcrumbs, TOC, and pagination inside <main>).
@@ -147,8 +147,9 @@ _NON_LANGUAGE_NAMES = frozenset({"default", "none", "null", "plain", "plaintext"
 # Matches empty or symbol-only heading permalink anchors (\u200b in Docusaurus/VitePress, #/¶ in Zensical, \uf0c1 in MkDocs).
 _HEADING_ANCHOR_TEXT_RE = re.compile(r"^[\u200b#\u00b6\uf0c1\s]*$")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-_HTML_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
-_SUB_SUP_TAG_RE = re.compile(r"</?(?:sub|sup)>", re.IGNORECASE)
+# A backslash before `<` marks literal text that `escape_html_tag_starts` kept from becoming a tag.
+_HTML_IMG_TAG_RE = re.compile(r"(?<!\\)<img\b[^>]*>", re.IGNORECASE)
+_SUB_SUP_TAG_RE = re.compile(r"(?<!\\)</?(?:sub|sup)>", re.IGNORECASE)
 # Strips unescaped inline formatting tokens and word-boundary `_` emphasis while preserving `snake_case` identifiers.
 _MD_FORMAT_RE = re.compile(r"(?<!\\)[*`~]|(?<![\\\w])_|(?<!\\)_(?!\w)")
 # Matches the backslash escapes markdownify adds in front of literal punctuation.
@@ -482,6 +483,10 @@ class _DomMarkdownConverter(MarkdownConverter):
     def __init__(self, *, base_url: str = "", **options: Any) -> None:
         super().__init__(**options)
         self._base_url = base_url if base_url.startswith(("http://", "https://")) else ""
+
+    def escape(self, text: str, parent_tags: set[str]) -> str:
+        # Text such as `&lt;script&gt;` must stay literal instead of turning into raw HTML in the Markdown.
+        return escape_html_tag_starts(str(cast(Any, super()).escape(text, parent_tags)))
 
     def convert_a(self, el: Tag, text: str, parent_tags: set[str]) -> str:
         # Anchors wrapping block children (such as avatar/topic cards) emit newlines that break inline Markdown links.

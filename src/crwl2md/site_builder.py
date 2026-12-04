@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse
 
 from pydantic import BaseModel
 
-from crwl2md.markdown_code import iter_lines_with_code_flag, sub_outside_code_spans
+from crwl2md.markdown_code import escape_html_tag_starts, iter_lines_with_code_flag, sub_outside_code_spans
 
 FrontmatterField = Literal["title", "description", "source", "timestamp"]
 FRONTMATTER_FIELDS: tuple[FrontmatterField, ...] = ("title", "description", "source", "timestamp")
@@ -29,7 +29,8 @@ _LINK_TARGET_UNSAFE_RE = re.compile(r"[\s%#()]")
 _MD_INLINE_LINK_RE = re.compile(
     r'(!?)\[((?:[^\[\]]|\[[^\]]*\])*)\]\(((?:[^()\s]|\([^()\s]*\))+)(\s+(?:"[^"]*"|\'[^\']*\'))?\)'
 )
-_HTML_IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]+)("[^>]*>)', re.IGNORECASE)
+# Skips `\<img`, which is escaped literal text rather than an image tag.
+_HTML_IMG_SRC_RE = re.compile(r'(?<!\\)(<img\b[^>]*?\bsrc=")([^"]+)("[^>]*>)', re.IGNORECASE)
 
 
 class CrawledPageDoc(BaseModel):
@@ -303,7 +304,7 @@ def format_frontmatter(
 
 def _link_label(title: str) -> str:
     # Unescaped brackets or line breaks in a title would break the surrounding `[label](target)` syntax.
-    return re.sub(r"([\[\]])", r"\\\1", " ".join(title.split()))
+    return escape_html_tag_starts(re.sub(r"([\[\]])", r"\\\1", " ".join(title.split())))
 
 
 def _humanize_dir_name(dir_path: str) -> str:
@@ -360,10 +361,11 @@ def generate_toc_files(
         else:
             dir_title = _humanize_dir_name(current_dir)
 
-        lines: list[str] = [f"# {dir_title}", ""]
+        # Titles and descriptions are plain text, so literal tag names in them must not become raw HTML.
+        lines: list[str] = [f"# {escape_html_tag_starts(dir_title)}", ""]
 
         if dir_overview is not None and dir_overview.description != dir_title:
-            lines.extend([dir_overview.description, ""])
+            lines.extend([escape_html_tag_starts(dir_overview.description), ""])
 
         if child_dirs:
             lines.extend(["## Subcategories", ""])
@@ -372,7 +374,7 @@ def generate_toc_files(
                 sub_overview = overview_by_dir.get(sub_dir)
                 sub_title = sub_overview.title if sub_overview is not None else _humanize_dir_name(sub_dir)
                 sub_desc = (
-                    f" - {sub_overview.description}"
+                    f" - {escape_html_tag_starts(sub_overview.description)}"
                     if sub_overview is not None and sub_overview.description != sub_title
                     else ""
                 )
@@ -383,7 +385,11 @@ def generate_toc_files(
             lines.extend(["## Documents" if child_dirs else "## Index", ""])
             for page in direct_pages:
                 filename = posixpath.basename(page.relpath)
-                desc_part = f" - {page.description}" if page.description and page.description != page.title else ""
+                desc_part = (
+                    f" - {escape_html_tag_starts(page.description)}"
+                    if page.description and page.description != page.title
+                    else ""
+                )
                 lines.append(f"- [{_link_label(page.title)}]({_link_target(filename)}){desc_part}")
             lines.append("")
 

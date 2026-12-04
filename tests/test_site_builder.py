@@ -311,6 +311,22 @@ def test_generate_toc_files_escapes_brackets_in_link_labels():
     assert r"- [\[Deprecated\] List\[T\]](list.md) - Old API." in tocs["index.md"]
 
 
+def test_generate_toc_files_escapes_tag_names_in_titles_and_descriptions():
+    pages = [
+        CrawledPageDoc(
+            url="https://docs.example.com/docs/dialog",
+            relpath="dialog.md",
+            title="The <dialog> element",
+            description="Use <dialog> when 1 < 2.",
+            markdown="# The \\<dialog> element\n",
+        ),
+    ]
+
+    tocs = generate_toc_files(pages)
+
+    assert r"- [The \<dialog> element](dialog.md) - Use \<dialog> when 1 < 2." in tocs["index.md"]
+
+
 def test_generate_toc_files_encodes_spaces_in_link_targets():
     pages = [
         CrawledPageDoc(
