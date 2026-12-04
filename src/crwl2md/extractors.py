@@ -284,15 +284,14 @@ def _strip_unwanted_dom_elements(container: Tag) -> None:
 def _normalize_admonitions(container: Tag, soup: BeautifulSoup) -> None:
     # Covers Docusaurus, MkDocs / Sphinx, VitePress, MDN, Starlight (<aside>), Zenn (aside.msg), Qiita (div.note.*),
     # and Microsoft Learn (div.alert > .alert-title).
-    for admonition in list(
+    # Nested admonitions are converted innermost first, so that an outer one never takes an inner one's heading
+    # and an inner `<aside>` is not left for the generic `<aside>` removal.
+    for admonition in reversed(
         container.select(
             ".theme-admonition, .admonition, .custom-block, .notecard, .starlight-aside, "
             "aside.msg, div.note.info, div.note.warn, div.note.alert, div.alert:has(> .alert-title)"
         )
     ):
-        if admonition.find_parent("blockquote") is not None:
-            continue
-
         raw_classes = admonition.get("class")
         class_set = {cls for cls in raw_classes if isinstance(cls, str)} if isinstance(raw_classes, list) else set()
 

@@ -511,6 +511,30 @@ def test_extract_markdown_converts_starlight_asides_to_blockquotes():
     assert "On this page" not in md
 
 
+def test_extract_markdown_converts_nested_admonitions_to_nested_blockquotes():
+    html = """
+    <html><body><main>
+      <h1>Guide</h1>
+      <aside class="starlight-aside starlight-aside--note">
+        <div class="starlight-aside__content"><p>Outer note.</p>
+          <aside class="starlight-aside starlight-aside--caution">
+            <p class="starlight-aside__title">Caution</p>
+            <div class="starlight-aside__content"><p>Inner caution.</p></div>
+          </aside>
+        </div>
+      </aside>
+      <blockquote><p>Quoted.</p>
+        <div class="admonition note"><p class="admonition-title">Note</p><p>Inside a quote.</p></div>
+      </blockquote>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert "> Outer note.\n>\n> > **Caution**\n> >\n> > Inner caution." in md
+    assert "> Quoted.\n>\n> > **Note**\n> >\n> > Inside a quote." in md
+
+
 def test_extract_markdown_keeps_section_headers_and_drops_navigation_headers():
     html = """
     <html><body><main>
