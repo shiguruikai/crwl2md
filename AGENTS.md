@@ -30,6 +30,7 @@
 - [src/crwl2md/\_\_init\_\_.py](src/crwl2md/__init__.py): 公開 API のエクスポート
 - [src/crwl2md/extractors.py](src/crwl2md/extractors.py): HTML→Markdown 変換（本文コンテナの選択、不要要素の除去、markdownify による変換）、メタデータ抽出、サイドバーリンク抽出
 - [src/crwl2md/markdown_code.py](src/crwl2md/markdown_code.py): Markdown のフェンス付きコードブロックとインラインコードの判定（後処理やリンク書き換えの対象から外すために使う）、本文中のタグ表記のエスケープ
+- [src/crwl2md/urls.py](src/crwl2md/urls.py): URL の表記ゆれ（ホストの大文字小文字、IDN、既定ポート、パーセントエンコード）の正規化
 - [src/crwl2md/site_builder.py](src/crwl2md/site_builder.py): URL→相対パス設計、Markdown 内の相対リンク書き換え、YAML フロントマター生成、階層目次（`index.md`）生成
 - [src/crwl2md/crawler.py](src/crwl2md/crawler.py): 単一ページ変換（`convert_single`, `convert_single_sync`）および Crawl4AI によるサイトクロール（`crawl_site`, `crawl_site_sync`）
 - [src/crwl2md/cli.py](src/crwl2md/cli.py): `crwl2md` CLI エントリポイント

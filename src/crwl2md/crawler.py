@@ -37,7 +37,6 @@ from crwl2md.site_builder import (
     CrawledPageDoc,
     FrontmatterField,
     build_link_lookup,
-    canonicalize_url,
     compute_relative_paths,
     format_frontmatter,
     generate_toc_files,
@@ -45,6 +44,7 @@ from crwl2md.site_builder import (
     parse_frontmatter_fields,
     rewrite_markdown_links,
 )
+from crwl2md.urls import canonicalize_url
 
 _NON_HTML_ASSET_RE = re.compile(
     r"\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|avif|bmp|ico|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|exe|msi|dmg"
