@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix `crawl` following links to other ports of the seed host, such as `localhost:4000` from a `localhost:3000` seed.
 - Fix `--include` / `--exclude` globs and plain text not matching when they spell the host in uppercase or with a default port, use an internationalized domain name, or use lowercase or mixed percent-encoding.
 - Fix seed URLs with an explicit default port (such as `https://example.com:443/docs/`) treating every other page as out of scope.
+- Fix `index.md` ignoring the sidebar order when the seed URL has an internationalized domain name or an explicit default port.
 - Fix full-URL regular expressions in `--include` (such as `^https://api\.example\.org/`) never matching pages on the host they name.
 - Fix pages failing to convert when an image `srcset` starts with a comma, and image URLs being cut at commas inside `srcset` URLs (such as Cloudinary `w_100,h_100`).
 - Fix nested admonitions and admonitions inside blockquotes losing their bold label, and nested Starlight / Zenn `<aside>` callouts being dropped.

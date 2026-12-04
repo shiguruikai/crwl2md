@@ -14,6 +14,7 @@ from markdownify import MarkdownConverter
 from pydantic import BaseModel
 
 from crwl2md.markdown_code import escape_html_tag_starts, iter_lines_with_code_flag
+from crwl2md.urls import canonicalize_url, url_host
 
 
 class MainContainerRule(NamedTuple):
@@ -831,7 +832,9 @@ def extract_sidebar_links(html: str, base_url: str) -> list[str]:
 
     soup = BeautifulSoup(html, "lxml")
     effective_base = _resolve_base_url(soup, base_url)
-    base_host = urlparse(base_url).netloc.lower() if base_url else ""
+    # Hosts and duplicates are compared by canonical URL, as the sidebar may spell a URL differently from `base_url`
+    # (raw non-ASCII characters against Chromium's percent-encoding, an IDN against Punycode, or a default port).
+    base_host = url_host(canonicalize_url(base_url)) if base_url else ""
     clean_base_url = (
         urlparse(base_url)._replace(fragment="").geturl() if base_url.startswith(("http://", "https://")) else ""
     )
@@ -847,7 +850,7 @@ def extract_sidebar_links(html: str, base_url: str) -> list[str]:
                 continue
 
             container_entries: list[tuple[bool, str]] = []
-            anchor_urls: set[str] = set()
+            anchor_keys: set[str] = set()
             for node in container.find_all(["a", "li"]):
                 if node.name == "li":
                     # Themes such as mkdocs-terminal render the active page in the sidebar as `<span class="...--active">`
@@ -866,22 +869,23 @@ def extract_sidebar_links(html: str, base_url: str) -> list[str]:
                 parsed = urlparse(abs_url)
                 if parsed.scheme and parsed.scheme not in ("http", "https"):
                     continue
-                if base_host and parsed.netloc and parsed.netloc.lower() != base_host:
+                if base_host and parsed.netloc and url_host(canonicalize_url(abs_url)) != base_host:
                     continue
 
                 clean_url = parsed._replace(fragment="").geturl()
-                anchor_urls.add(clean_url)
+                anchor_keys.add(canonicalize_url(clean_url))
                 container_entries.append((True, clean_url))
 
             # Ignore nav containers with no real document links (e.g. a linkless toolbar with an active badge).
-            if not anchor_urls:
+            if not anchor_keys:
                 continue
 
             for is_anchor, clean_url in container_entries:
-                if not is_anchor and clean_url in anchor_urls:
+                key = canonicalize_url(clean_url)
+                if not is_anchor and key in anchor_keys:
                     continue
-                if clean_url not in seen:
-                    seen.add(clean_url)
+                if key not in seen:
+                    seen.add(key)
                     candidate_links.append(clean_url)
 
         if candidate_links:

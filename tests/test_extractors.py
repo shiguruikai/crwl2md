@@ -246,6 +246,30 @@ def test_extract_sidebar_links_prefers_real_anchor_over_earlier_active_badge():
     ]
 
 
+def test_extract_sidebar_links_compares_differently_spelled_urls_as_the_same_page():
+    html = """
+    <html><body>
+      <aside><nav>
+        <ul>
+          <li class="current-version"><span>v1.0</span></li>
+          <li><a href="/ガイド/はじめに">はじめに</a></li>
+          <li><a href="https://日本語.jp/ガイド/設定">設定</a></li>
+          <li><a href="https://日本語.jp:8443/ガイド/他">他</a></li>
+        </ul>
+      </nav></aside>
+    </body></html>
+    """
+    # Chromium reports the page URL with a Punycode host, an explicit default port here, and percent-encoding.
+    base_url = "https://xn--wgv71a119e.jp:443/%E3%82%AC%E3%82%A4%E3%83%89/%E3%81%AF%E3%81%98%E3%82%81%E3%81%AB"
+
+    links = extract_sidebar_links(html, base_url)
+
+    assert links == [
+        "https://xn--wgv71a119e.jp:443/ガイド/はじめに",
+        "https://日本語.jp/ガイド/設定",
+    ]
+
+
 def test_extract_markdown_preserves_images_as_html_img_tags():
     html = """
     <html><body><main>
