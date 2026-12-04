@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +26,7 @@ from crwl2md import (
     install_browser,
 )
 from crwl2md.crawler import (
+    _CONTENT_READY_JS,
     _FLATTEN_SHADOW_DOM_JS,
     _FORCE_OPEN_SHADOW_DOM_JS,
     _create_browser_crawler,
@@ -35,6 +38,7 @@ from crwl2md.crawler import (
     describe_crawl_scope,
     parse_headers,
 )
+from crwl2md.extractors import MAIN_CONTAINER_RULES
 
 
 class _FakeCrawler:
@@ -435,6 +439,13 @@ async def test_crawl_site_configures_content_ready_wait(tmp_path: Path):
     assert fake_crawler.run_config.wait_for.startswith("js:")
     assert "document.readyState !== 'complete'" in fake_crawler.run_config.wait_for
     assert fake_crawler.run_config.wait_for_timeout == 5000
+
+
+def test_content_ready_wait_checks_the_containers_that_extraction_converts():
+    rules_json = re.search(r"const rules = (\[.*?\]);", _CONTENT_READY_JS)
+
+    assert rules_json is not None
+    assert json.loads(rules_json.group(1)) == [[rule.selector, rule.unique] for rule in MAIN_CONTAINER_RULES]
 
 
 async def test_crawl_site_saves_other_pages_when_one_page_fails_conversion(

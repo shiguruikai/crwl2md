@@ -301,6 +301,7 @@ def test_extract_markdown_takes_the_first_srcset_url_per_the_srcset_grammar():
       <p><img srcset="https://res.cloudinary.com/demo/w_100,h_100/a.jpg 1x, https://res.cloudinary.com/demo/w_200,h_200/a.jpg 2x" alt="Cloudinary"></p>
       <p><img srcset=", leading.png 2x" alt="Leading comma"></p>
       <p><img src="kept.png" srcset=" , " alt="Empty srcset"></p>
+      <p><img srcset="plain.png, other.png" alt="No descriptor"></p>
     </main></body></html>
     """
 
@@ -309,6 +310,7 @@ def test_extract_markdown_takes_the_first_srcset_url_per_the_srcset_grammar():
     assert '<img src="https://res.cloudinary.com/demo/w_100,h_100/a.jpg" alt="Cloudinary">' in md
     assert '<img src="https://docs.example.com/guide/leading.png" alt="Leading comma">' in md
     assert '<img src="https://docs.example.com/guide/kept.png" alt="Empty srcset">' in md
+    assert '<img src="https://docs.example.com/guide/plain.png" alt="No descriptor">' in md
 
 
 def test_extract_markdown_keeps_escaped_tag_names_in_prose_literal():
@@ -536,7 +538,7 @@ def test_extract_markdown_lengthens_fence_for_code_containing_backtick_fences():
     assert md.endswith("After.")
 
 
-def test_extract_markdown_keeps_labeled_tab_panels_and_until_found_content_but_drops_hidden_nodes():
+def test_extract_markdown_keeps_labeled_tab_panels_but_drops_hidden_nodes():
     html = """
     <html><body><main>
       <h1>Install</h1>
@@ -548,7 +550,6 @@ def test_extract_markdown_keeps_labeled_tab_panels_and_until_found_content_but_d
         </div>
       </div>
       <p hidden>Hidden note</p>
-      <div hidden="until-found"><p>Collapsed answer.</p></div>
     </main></body></html>
     """
 
@@ -558,7 +559,21 @@ def test_extract_markdown_keeps_labeled_tab_panels_and_until_found_content_but_d
     assert "**Yarn**\n\n```bash\nyarn add foo\n```" in md
     assert "- npm" not in md
     assert "Hidden note" not in md
-    assert "Collapsed answer." in md
+
+
+def test_extract_markdown_keeps_content_hidden_until_found():
+    html = """
+    <html><body><main>
+      <h1>FAQ</h1>
+      <div hidden="until-found"><p>Collapsed answer.</p></div>
+      <div hidden="UNTIL-FOUND"><p>Upper-case answer.</p></div>
+      <p hidden>Hidden note</p>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == "# FAQ\n\nCollapsed answer.\n\nUpper-case answer."
 
 
 def test_extract_markdown_converts_starlight_asides_to_blockquotes():
@@ -601,6 +616,34 @@ def test_extract_markdown_converts_nested_admonitions_to_nested_blockquotes():
 
     assert "> Outer note.\n>\n> > **Caution**\n> >\n> > Inner caution." in md
     assert "> Quoted.\n>\n> > **Note**\n> >\n> > Inside a quote." in md
+
+
+def test_extract_markdown_keeps_titles_of_outer_asides_and_of_asides_inside_blockquotes():
+    html = """
+    <html><body><main>
+      <h1>Guide</h1>
+      <aside class="starlight-aside starlight-aside--tip">
+        <p class="starlight-aside__title">Tip</p>
+        <div class="starlight-aside__content"><p>Outer tip.</p>
+          <aside class="starlight-aside starlight-aside--danger">
+            <p class="starlight-aside__title">Danger</p>
+            <div class="starlight-aside__content"><p>Inner danger.</p></div>
+          </aside>
+        </div>
+      </aside>
+      <blockquote><p>Quoted.</p>
+        <aside class="starlight-aside starlight-aside--note">
+          <p class="starlight-aside__title">Note</p>
+          <div class="starlight-aside__content"><p>Aside in a quote.</p></div>
+        </aside>
+      </blockquote>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert "> **Tip**\n>\n> Outer tip.\n>\n> > **Danger**\n> >\n> > Inner danger." in md
+    assert "> Quoted.\n>\n> > **Note**\n> >\n> > Aside in a quote." in md
 
 
 def test_extract_markdown_keeps_section_headers_and_drops_navigation_headers():
