@@ -207,7 +207,7 @@ def build_parser() -> argparse.ArgumentParser:
     crawl_parser.add_argument(
         "--allow-all-paths",
         action="store_true",
-        help="Allow crawling any path on the seed domain instead of restricting to the seed URL's directory.",
+        help="Allow crawling any path on the seed host instead of restricting to the seed URL's directory.",
     )
     crawl_parser.add_argument(
         "--delay",

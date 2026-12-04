@@ -229,7 +229,7 @@ By default, `crawl` follows only links on the same host within the scope below. 
 
 You can customize the scope with:
 
-- `--include`: Replaces the default scope with URLs matching the given pattern(s). Specifying a full URL pattern (glob or regex) for another host also allows crawling that host, and a wildcard host such as `https://*.example.com/**` allows every host it matches.
+- `--include`: Replaces the default scope with URLs matching the given pattern(s). Specifying a full-URL pattern (glob or regex) for another host also allows crawling that host, and a wildcard host such as `https://*.example.com/**` allows every host it matches.
 - `--exclude`: Skips URLs matching the given pattern(s).
 - `--allow-all-paths`: Crawls any path on the seed host.
 

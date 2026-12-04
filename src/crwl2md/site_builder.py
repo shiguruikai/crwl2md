@@ -139,7 +139,7 @@ class OutputPath(NamedTuple):
 
 
 def compute_relative_paths(urls: Sequence[str], seed_url: str) -> dict[str, OutputPath]:
-    """Map crawled URLs to collision-free relative `.md` file paths under the output root."""
+    """Map crawled URLs to collision-free `.md` paths under the output root, flagging directory overview pages."""
     if not urls:
         return {}
 

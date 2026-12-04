@@ -9,25 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add `CrawlSummary.failed_toc_files`, which lists the `index.md` files that could not be written; the CLI prints them at the end of a crawl.
+- Add `CrawlSummary.failed_toc_files`, which lists the `index.md` files that could not be written; the CLI prints them after a crawl.
 
 ### Fixed
 
-- Fix `crawl` following links to subdomains of the seed host (such as `v2.example.com` for `example.com`) when the scope covered the whole host or came from `--allow-all-paths` or a host-relative `--include`; subdomains now need a full-URL `--include` pattern.
-- Fix `crawl` stopping after the seed page, or discarding fetched pages as out of scope, when URLs contain non-ASCII characters, because Chromium reports them percent-encoded while links keep them raw; such pages could also be fetched twice and appear out of sidebar order in `index.md`.
-- Fix `crawl` following links to other ports of the seed host, such as `localhost:4000` from a `localhost:3000` seed.
-- Fix `--include` / `--exclude` globs and plain text not matching when they spell the host in uppercase or with a default port, use an internationalized domain name, or use lowercase or mixed percent-encoding.
+- Fix `crawl` following links to subdomains or other ports of the seed host (such as `v2.example.com` or `example.com:8443`); crawling them now needs a full-URL `--include` pattern.
+- Fix `crawl` missing pages, or fetching them twice, when URLs contain non-ASCII characters.
 - Fix seed URLs with an explicit default port (such as `https://example.com:443/docs/`) treating every other page as out of scope.
-- Fix `index.md` ignoring the sidebar order when the seed URL has an internationalized domain name or an explicit default port.
-- Fix full-URL regular expressions in `--include` (such as `^https://api\.example\.org/`) never matching pages on the host they name.
-- Fix pages failing to convert when an image `srcset` starts with a comma, and image URLs being cut at commas inside `srcset` URLs (such as Cloudinary `w_100,h_100`).
-- Fix nested admonitions and admonitions inside blockquotes losing their bold label, and nested Starlight / Zenn `<aside>` callouts being dropped.
+- Fix `--include` / `--exclude` globs and plain text not matching when the host, port, internationalized domain name, or percent-encoding is spelled differently from the URL.
+- Fix full-URL regular expressions and wildcard-host globs in `--include` (such as `^https://api\.example\.org/` or `https://*.example.com/**`) never admitting other hosts.
+- Fix `index.md` losing the sidebar order with non-ASCII URLs, an internationalized domain name, or an explicit default port.
+- Fix pages failing to convert when an image `srcset` starts with a comma, and image URLs being cut at commas inside `srcset` URLs.
+- Fix nested admonitions and admonitions inside blockquotes losing their labels, and Starlight / Zenn `<aside>` callouts inside them being dropped.
 - Keep collapsed content marked `hidden="until-found"` instead of dropping it as hidden UI.
-- Escape tag names written as text (such as `&lt;script&gt;`) in Markdown prose and `index.md` entries so that they are not rendered as raw HTML.
-- Fix `crawl` aborting without writing any file when a URL segment exceeds the file name length limit; long segments are now shortened with a hash suffix, and a page that still cannot be written is listed as failed instead.
-- Fix `index.md` treating a crawled page named `overview` as its directory's overview page, which replaced the directory's title and description with that page's.
-- Fix directories whose names differ only in letter case overwriting each other's `index.md` on Windows and macOS; they now share the first spelling.
-- Fix the built-in content-ready wait checking a different container from the one converted on Zenn scraps and pages with nested `<article>` elements, which could make it wait until the timeout or stop before the content rendered.
+- Escape tag names written as text (such as `<script>`) in Markdown prose and `index.md` so that they are not rendered as raw HTML.
+- Fix `crawl` aborting without saving any file when a URL segment exceeds the file name length limit; such segments are now shortened, and files that still cannot be written are reported as failed.
+- Fix `index.md` treating a crawled page named `overview` as its directory's overview page.
+- Fix directories whose names differ only in letter case overwriting each other's `index.md` on Windows and macOS.
+- Fix the built-in content-ready wait checking a different container from the one converted on Zenn scraps and pages with nested `<article>` elements.
 
 ## [0.2.0] - 2026-11-24
 
