@@ -16,6 +16,8 @@ _NON_ASCII_ESCAPES_RE = re.compile(r"(?:%[89A-F][0-9A-F])+")
 
 def _remove_dot_segments(path: str) -> str:
     # RFC 3986 section 5.2.4, as browsers resolve `/docs/x/../y` to `/docs/y`.
+    if not path.startswith("/"):
+        return path
     segments = path.split("/")
     if "." not in segments and ".." not in segments:
         return path
@@ -29,6 +31,14 @@ def _remove_dot_segments(path: str) -> str:
     if segments[-1] in (".", ".."):
         resolved.append("")
     return "/".join(resolved) if len(resolved) > 1 else "/"
+
+
+def _split_host_port(hostport: str) -> tuple[str, str]:
+    if hostport.startswith("["):
+        ipv6, bracket, port_part = hostport.partition("]")
+        return f"{ipv6}{bracket}", port_part.removeprefix(":")
+    host, _, port = hostport.partition(":")
+    return host, port
 
 
 def _canonical_host(host: str) -> str:
@@ -56,13 +66,8 @@ def canonicalize_url(url: str) -> str:
     parts = urlsplit(url.strip())
     scheme = parts.scheme.lower()
     userinfo, at, hostport = parts.netloc.rpartition("@")
-    if hostport.startswith("["):
-        ipv6, bracket, port_part = hostport.partition("]")
-        host = f"{ipv6.lower()}{bracket}"
-        port = port_part.removeprefix(":")
-    else:
-        raw_host, _, port = hostport.partition(":")
-        host = _canonical_host(raw_host)
+    raw_host, port = _split_host_port(hostport)
+    host = raw_host.lower() if raw_host.startswith("[") else _canonical_host(raw_host)
     if port == _DEFAULT_PORTS.get(scheme):
         port = ""
     netloc = f"{userinfo}{at}{host}:{port}" if port else f"{userinfo}{at}{host}"
@@ -78,14 +83,13 @@ def url_host(canonical_url: str) -> str:
 
 def _canonical_pattern_authority(scheme: str, authority: str) -> str:
     userinfo, at, hostport = authority.rpartition("@")
-    host, colon, port = hostport, "", ""
-    if ":" in hostport and not hostport.endswith("]"):
-        host, colon, port = hostport.rpartition(":")
+    host, port = _split_host_port(hostport)
     if port == _DEFAULT_PORTS.get(scheme.lower()):
-        colon = port = ""
+        port = ""
     # Labels are converted one by one so that a wildcard host such as `*.日本語.jp` still gets its Punycode labels.
     labels = (label if "*" in label or "?" in label else _canonical_host(label) for label in host.split("."))
-    return f"{userinfo}{at}{'.'.join(labels).lower()}{colon}{port}"
+    resolved = ".".join(labels).lower()
+    return f"{userinfo}{at}{resolved}:{port}" if port else f"{userinfo}{at}{resolved}"
 
 
 def canonicalize_url_pattern(pattern: str) -> str:
@@ -109,13 +113,15 @@ def readable_url(canonical_url: str) -> str:
     """Return a canonical URL with its IDN host and non-ASCII characters decoded, keeping ASCII escapes like `%2F`."""
     parts = urlsplit(canonical_url)
     userinfo, at, hostport = parts.netloc.rpartition("@")
+    host, port = _split_host_port(hostport)
     labels: list[str] = []
-    for label in hostport.split("."):
+    for label in host.split("."):
         try:
             labels.append(label.encode("ascii").decode("idna") if label.startswith("xn--") else label)
         except UnicodeError:
             labels.append(label)
-    netloc = f"{userinfo}{at}{'.'.join(labels)}"
+    decoded_host = ".".join(labels)
+    netloc = f"{userinfo}{at}{decoded_host}:{port}" if port else f"{userinfo}{at}{decoded_host}"
     path = _NON_ASCII_ESCAPES_RE.sub(_decode_non_ascii, parts.path)
     query = _NON_ASCII_ESCAPES_RE.sub(_decode_non_ascii, parts.query)
     return urlunsplit((parts.scheme, netloc, path, query, parts.fragment))

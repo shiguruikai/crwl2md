@@ -21,6 +21,9 @@ from crwl2md.urls import canonicalize_url, canonicalize_url_pattern, readable_ur
         ("https://example.com/docs/x/../../private", "https://example.com/private"),
         ("https://example.com/a/./b/.", "https://example.com/a/b/"),
         ("https://example.com/../..", "https://example.com/"),
+        ("./a", "./a"),
+        ("../a", "../a"),
+        ("a/../b", "a/../b"),
     ],
 )
 def test_canonicalize_url(url: str, expected: str):
@@ -47,12 +50,21 @@ def test_canonicalize_url_pattern_spells_patterns_like_canonical_urls(pattern: s
     assert canonical == expected
 
 
-def test_readable_url_decodes_idn_hosts_and_non_ascii_but_keeps_ascii_escapes():
-    url = "https://xn--wgv71a119e.jp/%E3%82%AC/v1%2Fbeta%20x?q=%E3%81%82"
-
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://xn--wgv71a119e.jp/%E3%82%AC/v1%2Fbeta%20x?q=%E3%81%82",
+            "https://日本語.jp/ガ/v1%2Fbeta%20x?q=あ",
+        ),
+        ("https://example.xn--q9jyb4c:8443/docs", "https://example.みんな:8443/docs"),
+        ("http://[::1]:8080/%E3%81%82", "http://[::1]:8080/あ"),
+    ],
+)
+def test_readable_url_decodes_idn_hosts_and_non_ascii_but_keeps_ascii_escapes(url: str, expected: str):
     readable = readable_url(url)
 
-    assert readable == "https://日本語.jp/ガ/v1%2Fbeta%20x?q=あ"
+    assert readable == expected
 
 
 @pytest.mark.parametrize(

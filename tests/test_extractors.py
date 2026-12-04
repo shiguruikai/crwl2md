@@ -270,6 +270,14 @@ def test_extract_sidebar_links_compares_differently_spelled_urls_as_the_same_pag
     ]
 
 
+def test_extract_sidebar_links_keeps_relative_links_distinct_without_base_url():
+    html = '<aside><nav><a href="./a">A</a><a href="./b">B</a><a href="../c">C</a></nav></aside>'
+
+    links = extract_sidebar_links(html, "")
+
+    assert links == ["./a", "./b", "../c"]
+
+
 def test_extract_markdown_preserves_images_as_html_img_tags():
     html = """
     <html><body><main>

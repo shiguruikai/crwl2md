@@ -693,6 +693,7 @@ async def test_build_filter_chain_limits_crawl_to_seed_host_and_directory(
         ({"exclude_patterns": ["/docs/v1/**"]}, "https://example.com/docs/v1%2Fbeta", True),
         # A regex also matches the readable spelling of an IDN host and a non-ASCII path.
         ({"include_patterns": [r"^https://日本語\.jp/"]}, "https://xn--wgv71a119e.jp/a", True),
+        ({"include_patterns": [r"^https://example\.みんな:8443/"]}, "https://example.みんな:8443/docs", True),
         ({"include_patterns": [r"^https://example\.com/docs/ガイド/"]}, "https://example.com/docs/ガイド/a", True),
         # A host-relative pattern does not extend the scope to other ports.
         ({"include_patterns": ["/docs/**"]}, "https://example.com:8443/docs/a", False),
