@@ -611,6 +611,12 @@ async def test_build_filter_chain_uses_include_patterns(tmp_path: Path):
         ("https://example.com/%E3%82%AC%E3%82%A4%E3%83%89/x", "https://example.com/ガイド/設定", True),
         ("https://example.com/ガイド/はじめに", "https://example.com/docs/x", False),
         ("https://example.com:443/docs/", "https://example.com/docs/guide", True),
+        # Other ports on the seed host are other origins, but http and https on default ports share a host.
+        ("http://localhost:3000/", "http://localhost:4000/admin", False),
+        ("https://example.com/", "http://example.com:8443/internal", False),
+        ("https://example.com/", "http://example.com/guide", True),
+        # Dot segments are resolved before the directory check.
+        ("https://example.com/docs/", "https://example.com/docs/x/../../private", False),
     ],
 )
 async def test_build_filter_chain_limits_crawl_to_seed_host_and_directory(
@@ -641,6 +647,23 @@ async def test_build_filter_chain_limits_crawl_to_seed_host_and_directory(
         ({"include_patterns": ["/%E3%82%AC%E3%82%A4%E3%83%89/**"]}, "https://example.com/ガイド/a", True),
         ({"exclude_patterns": ["/docs/旧版/**"]}, "https://example.com/docs/%E6%97%A7%E7%89%88/a", False),
         ({"exclude_patterns": ["/docs/旧版/**"]}, "https://example.com/docs/a", True),
+        # Globs and plain text are spelled like URLs: host case, default ports, IDNs, and lowercase or mixed escapes.
+        ({"include_patterns": ["https://Example.COM/docs/**"]}, "https://example.com/docs/a", True),
+        ({"include_patterns": ["https://example.com:443/docs/**"]}, "https://example.com/docs/a", True),
+        ({"include_patterns": ["https://日本語.jp/docs/**"]}, "https://日本語.jp/docs/a", True),
+        ({"include_patterns": ["https://*.日本語.jp/**"]}, "https://www.xn--wgv71a119e.jp/a", True),
+        ({"include_patterns": ["/%e3%82%ac%e3%82%a4%e3%83%89/**"]}, "https://example.com/ガイド/a", True),
+        ({"include_patterns": ["/%E3%82%AC%E3%82%A4%E3%83%89/はじめに"]}, "https://example.com/ガイド/はじめに", True),
+        ({"include_patterns": ["ガイド"]}, "https://example.com/%E3%82%AC%E3%82%A4%E3%83%89/a", True),
+        ({"exclude_patterns": ["https://example.com:443/docs/old/**"]}, "https://example.com/docs/old/a", False),
+        # An encoded slash stays inside its path segment.
+        ({"exclude_patterns": ["/docs/v1/**"]}, "https://example.com/docs/v1%2Fbeta", True),
+        # A regex also matches the readable spelling of an IDN host and a non-ASCII path.
+        ({"include_patterns": [r"^https://日本語\.jp/"]}, "https://xn--wgv71a119e.jp/a", True),
+        ({"include_patterns": [r"^https://example\.com/docs/ガイド/"]}, "https://example.com/docs/ガイド/a", True),
+        # A host-relative pattern does not extend the scope to other ports.
+        ({"include_patterns": ["/docs/**"]}, "https://example.com:8443/docs/a", False),
+        ({"allow_all_paths": True}, "https://example.com:8443/blog/post", False),
     ],
 )
 async def test_build_filter_chain_applies_scope_options(

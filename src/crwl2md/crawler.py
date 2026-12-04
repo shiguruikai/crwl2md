@@ -44,7 +44,7 @@ from crwl2md.site_builder import (
     parse_frontmatter_fields,
     rewrite_markdown_links,
 )
-from crwl2md.urls import canonicalize_url
+from crwl2md.urls import canonicalize_url, canonicalize_url_pattern, readable_url, url_host
 
 _NON_HTML_ASSET_RE = re.compile(
     r"\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|avif|bmp|ico|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|exe|msi|dmg"
@@ -701,6 +701,9 @@ def compile_url_pattern(pattern: str | re.Pattern[str]) -> re.Pattern[str]:
     - Anything else is a glob matched against the whole URL (`*` stays within one path segment, `**` crosses them,
       and a trailing `/**` covers the directory itself and everything below). A glob starting with `/` is
       relative to the host; a glob such as `docs/**` matches at any directory boundary.
+
+    Globs and plain text are spelled as `canonicalize_url` spells URLs (see `canonicalize_url_pattern`), so they match
+    canonical URLs however their host, port, or non-ASCII characters are written.
     """
     if isinstance(pattern, re.Pattern):
         return pattern
@@ -708,6 +711,7 @@ def compile_url_pattern(pattern: str | re.Pattern[str]) -> re.Pattern[str]:
     raw = pattern.strip()
     if _is_regex_pattern(raw):
         return re.compile(raw)
+    raw = canonicalize_url_pattern(raw)
     if not ("*" in raw or "?" in raw or "://" in raw or raw.startswith("/")):
         return re.compile(re.escape(raw))
 
@@ -763,17 +767,33 @@ def describe_crawl_scope(config: CrawlConfig) -> str:
 
 
 def _literal_glob_host(pattern: str) -> str | None:
-    """Return the host named by a full-URL glob, or None for a regex or a host containing wildcards."""
+    """Return the `host[:port]` named by a full-URL glob, or None for a regex or a host containing wildcards."""
     if _is_regex_pattern(pattern):
         return None
-    authority = pattern.split("://", 1)[1].split("/", 1)[0]
+    authority = canonicalize_url_pattern(pattern).split("://", 1)[1].split("/", 1)[0]
     if not authority or "*" in authority or "?" in authority:
         return None
-    return urlsplit(canonicalize_url(f"//{authority}/")).hostname
+    return authority.rpartition("@")[2]
 
 
-def _matches_any(patterns: Iterable[re.Pattern[str]], urls: Sequence[str]) -> bool:
-    return any(pattern.search(url) for pattern in patterns for url in urls)
+@dataclass(frozen=True)
+class _ScopePattern:
+    regex: re.Pattern[str]
+    # A regex is used as written, so it is also tried against the readable spelling of non-ASCII text (`/ガイド/`).
+    is_regex: bool
+
+    @classmethod
+    def compile(cls, pattern: str) -> _ScopePattern:
+        return cls(compile_url_pattern(pattern), _is_regex_pattern(pattern.strip()))
+
+    def matches(self, canonical: str, readable: str) -> bool:
+        if self.regex.search(canonical) is not None:
+            return True
+        return self.is_regex and readable != canonical and self.regex.search(readable) is not None
+
+
+def _matches_any(patterns: Iterable[_ScopePattern], canonical: str, readable: str) -> bool:
+    return any(pattern.matches(canonical, readable) for pattern in patterns)
 
 
 @dataclass(frozen=True)
@@ -781,25 +801,26 @@ class _CrawlScope:
     """The set of URLs a crawl may visit, matched against canonical URLs (see `canonicalize_url`).
 
     A URL is in scope when it is an HTML page on an allowed host, within the seed directory (or matching an
-    `--include` pattern instead), and not matching any `--exclude` pattern. Allowed hosts are the seed host, compared
-    exactly so that subdomains stay out, and the hosts that full-URL `--include` patterns name; a full-URL pattern
-    whose host cannot be read off (a regex or a wildcard host) admits every host it matches.
+    `--include` pattern instead, or anywhere on allowed hosts with `--allow-all-paths`), and not matching any
+    `--exclude` pattern. Allowed hosts are the seed's `host[:port]`, compared exactly so that subdomains and other
+    ports stay out, and the hosts that full-URL `--include` patterns name; a full-URL pattern whose host cannot be
+    read off (a regex or a wildcard host) admits every host it matches.
     """
 
     hosts: frozenset[str]
     path_scope: re.Pattern[str] | None
-    includes: tuple[re.Pattern[str], ...]
-    host_matching_includes: tuple[re.Pattern[str], ...]
-    excludes: tuple[re.Pattern[str], ...]
+    includes: tuple[_ScopePattern, ...]
+    host_matching_includes: tuple[_ScopePattern, ...]
+    excludes: tuple[_ScopePattern, ...]
 
     @classmethod
     def from_config(cls, config: CrawlConfig) -> _CrawlScope:
         seed_url = canonicalize_url(config.url)
-        hosts = {urlsplit(seed_url).hostname or ""}
-        includes: list[re.Pattern[str]] = []
-        host_matching_includes: list[re.Pattern[str]] = []
+        hosts = {url_host(seed_url)}
+        includes: list[_ScopePattern] = []
+        host_matching_includes: list[_ScopePattern] = []
         for raw in config.include_patterns:
-            compiled = compile_url_pattern(raw)
+            compiled = _ScopePattern.compile(raw)
             includes.append(compiled)
             if "://" in raw:
                 if (host := _literal_glob_host(raw.strip())) is not None:
@@ -812,7 +833,7 @@ class _CrawlScope:
             path_scope=_build_path_scope_regex(seed_url) if restrict_to_seed_dir else None,
             includes=tuple(includes),
             host_matching_includes=tuple(host_matching_includes),
-            excludes=tuple(compile_url_pattern(pat) for pat in config.exclude_patterns),
+            excludes=tuple(_ScopePattern.compile(pat) for pat in config.exclude_patterns),
         )
 
     @property
@@ -825,15 +846,14 @@ class _CrawlScope:
         parsed = urlsplit(canonical)
         if parsed.scheme not in ("http", "https") or not parsed.hostname or _NON_HTML_ASSET_RE.search(canonical):
             return False
-        # User patterns may spell a non-ASCII path either decoded (`/ガイド/**`) or percent-encoded.
-        spellings = (canonical, unquote(canonical)) if "%" in canonical else (canonical,)
-        if parsed.hostname not in self.hosts and not _matches_any(self.host_matching_includes, spellings):
+        readable = readable_url(canonical)
+        if url_host(canonical) not in self.hosts and not _matches_any(self.host_matching_includes, canonical, readable):
             return False
         if self.path_scope is not None and self.path_scope.search(canonical) is None:
             return False
-        if self.includes and not _matches_any(self.includes, spellings):
+        if self.includes and not _matches_any(self.includes, canonical, readable):
             return False
-        return not _matches_any(self.excludes, spellings)
+        return not _matches_any(self.excludes, canonical, readable)
 
 
 @cache

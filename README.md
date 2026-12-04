@@ -218,7 +218,7 @@ Additional public APIs are also exported:
 
 ## Crawl Scope
 
-By default, `crawl` follows only links on the same host within the scope below. Subdomains such as `v2.example.com` count as other hosts. Non-HTML assets (images, CSS, JavaScript, PDFs, archives, etc.) are skipped automatically. The active scope is printed to stderr as `Crawl scope: ...` when crawling starts.
+By default, `crawl` follows only links on the same host within the scope below. Subdomains such as `v2.example.com` and other ports such as `example.com:8443` count as other hosts. Non-HTML assets (images, CSS, JavaScript, PDFs, archives, etc.) are skipped automatically. The active scope is printed to stderr as `Crawl scope: ...` when crawling starts.
 
 | Seed URL | Default scope |
 | --- | --- |
@@ -242,12 +242,12 @@ Pages that end up outside the scope after a redirect are not saved and are liste
 | Style | Example | Matches |
 | --- | --- | --- |
 | Full URL glob | `https://example.com/docs/**` | `/docs` itself and everything under it |
-| Host-relative glob (starts with `/`) | `/docs/*` | Direct children of `/docs` on any host |
+| Host-relative glob (starts with `/`) | `/docs/*` | Direct children of `/docs` on the allowed hosts |
 | Relative glob | `api/**`, `*.html` | URLs with an `api/` path segment, or URLs ending in `.html` |
 | Substring (no `*` or `?`) | `changelog` | Any URL containing `changelog` |
 | Regular expression (starts with `^` or ends with `$`) | `^https://example\.com/v\d+/` | URLs matching the regex |
 
-In globs, `*` matches within a single path segment and `**` crosses multiple segments. A trailing `/**` also matches the directory itself, and an intermediate `/**/` matches zero or more directories. Non-ASCII paths can be written as is (`/ガイド/**`) or percent-encoded.
+In globs, `*` matches within a single path segment and `**` crosses multiple segments. A trailing `/**` also matches the directory itself, and an intermediate `/**/` matches zero or more directories. Globs and substrings are normalized like URLs, so the letter case of the host, a default port such as `:443`, an internationalized domain name, and percent-encoding (`/ガイド/**` or `/%E3%82%AC.../**`, in either case) do not affect matching. Regular expressions are used as written and are tried against both the percent-encoded URL (with a Punycode host) and its readable form with non-ASCII characters decoded.
 
 You can exclude legacy versions or other language directories with `--exclude`:
 
