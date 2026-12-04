@@ -33,11 +33,10 @@ jobs:
             exit 1
           fi
 
+      # No unpinned tool such as `uvx twine` runs between the build and the upload; the publish action checks the
+      # metadata with twine before uploading (`verify-metadata`), and the CI workflow runs `twine check` as well.
       - name: Build sdist and wheel
         run: uv build
-
-      - name: Check distributions with twine
-        run: uvx twine check dist/*
 
       - name: Upload distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
