@@ -168,6 +168,7 @@ def test_cli_crawl_prints_summary_with_failed_and_skipped_pages(
             page_count=2,
             toc_count=1,
             failed_pages=[FailedPage(url="https://example.com/docs/gone", status_code=404, reason="HTTP 404")],
+            failed_toc_files={"sub/index.md": "Write failed: denied"},
             skipped_urls=["https://example.com/login"],
             seed_redirected_to="https://www.example.com/docs/",
             files=["a.md", "index.md", "overview.md"],
@@ -233,6 +234,7 @@ def test_cli_crawl_prints_summary_with_failed_and_skipped_pages(
     assert "Call log:" not in captured.err
     assert "[skipped] https://example.com/login (outside crawl scope)\n" in captured.err
     assert "  - https://example.com/docs/gone: HTTP 404" in captured.err
+    assert "Failed index files (1):\n  - sub/index.md: Write failed: denied\n" in captured.err
     assert "  - https://example.com/login" in captured.err
     assert "Warning: the seed URL was redirected to https://www.example.com/docs/" in captured.err
 

@@ -353,7 +353,7 @@ class CrawlConfig(BaseModel):
 
 
 class FailedPage(BaseModel):
-    """A page that could not be fetched or converted, with the HTTP status and failure reason."""
+    """A page that could not be fetched, converted, or written, with the HTTP status and failure reason."""
 
     url: str
     status_code: int | None = None
@@ -368,6 +368,8 @@ class CrawlSummary(BaseModel):
     page_count: int
     toc_count: int
     failed_pages: list[FailedPage]
+    # Output-relative paths of `index.md` files that could not be written, mapped to the reason.
+    failed_toc_files: dict[str, str] = Field(default_factory=dict)
     skipped_urls: list[str]
     # Set when the seed was redirected outside the crawl scope, which leaves its links unfollowed.
     # Crawling again with this URL as the seed covers the site.
@@ -1281,7 +1283,12 @@ def _write_file(output_dir: Path, relpath: str, content: str) -> None:
     dest.write_text(content, encoding="utf-8", newline="\n")
 
 
-def _write_pages(output_dir: Path, pages: Sequence[CrawledPageDoc], failed: list[FailedPage]) -> list[CrawledPageDoc]:
+def _write_pages(
+    output_dir: Path,
+    pages: Sequence[CrawledPageDoc],
+    failed: list[FailedPage],
+    status_by_url: Mapping[str, int | None],
+) -> list[CrawledPageDoc]:
     # A page that cannot be written (for example, a path beyond the Windows MAX_PATH limit) is reported as failed
     # instead of discarding every page fetched so far; when no page can be written, the cause is likely systemic.
     written: list[CrawledPageDoc] = []
@@ -1291,12 +1298,27 @@ def _write_pages(output_dir: Path, pages: Sequence[CrawledPageDoc], failed: list
             _write_file(output_dir, page.relpath, page.markdown)
         except OSError as exc:
             first_error = first_error or exc
-            failed.append(FailedPage(url=page.url, reason=f"Write failed: {exc}"))
+            failed.append(
+                FailedPage(url=page.url, status_code=status_by_url.get(page.url), reason=f"Write failed: {exc}")
+            )
             continue
         written.append(page)
     if not written and first_error is not None:
         raise first_error
     return written
+
+
+def _write_toc_files(output_dir: Path, toc_files: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
+    written: list[str] = []
+    errors: dict[str, str] = {}
+    for relpath, content in toc_files.items():
+        try:
+            _write_file(output_dir, relpath, content)
+        except OSError as exc:
+            errors[relpath] = f"Write failed: {exc}"
+            continue
+        written.append(relpath)
+    return written, errors
 
 
 async def crawl_site(
@@ -1434,22 +1456,21 @@ async def crawl_site(
     resolved_fields = _resolve_frontmatter_fields(config.frontmatter, config.frontmatter_fields)
     crawl_timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    def render(item: _ExtractedPage, relpath: str, lookup: Mapping[str, str]) -> str:
+        rewritten = rewrite_markdown_links(item.raw_markdown, item.link_base_url, relpath, lookup)
+        if resolved_fields is None:
+            return rewritten.strip() + "\n" if rewritten.strip() else ""
+        fm = format_frontmatter(
+            item.title, item.description, item.final_url, timestamp=crawl_timestamp, fields=resolved_fields
+        )
+        return f"{fm}\n\n{rewritten}".strip() + "\n"
+
     pages: list[CrawledPageDoc] = []
+    item_by_url: dict[str, _ExtractedPage] = {}
     for item in extracted:
         relpath, is_dir_overview = output_paths[item.final_url]
         try:
-            rewritten = rewrite_markdown_links(item.raw_markdown, item.link_base_url, relpath, link_lookup)
-            if resolved_fields is not None:
-                fm = format_frontmatter(
-                    item.title,
-                    item.description,
-                    item.final_url,
-                    timestamp=crawl_timestamp,
-                    fields=resolved_fields,
-                )
-                final_md = f"{fm}\n\n{rewritten}".strip() + "\n"
-            else:
-                final_md = rewritten.strip() + "\n" if rewritten.strip() else ""
+            final_md = render(item, relpath, link_lookup)
         except Exception as exc:
             triaged.failed.append(
                 FailedPage(
@@ -1460,6 +1481,7 @@ async def crawl_site(
             )
             continue
 
+        item_by_url[item.final_url] = item
         pages.append(
             CrawledPageDoc(
                 url=item.final_url,
@@ -1477,14 +1499,26 @@ async def crawl_site(
             f"No pages were successfully crawled from {config.url}" + (f" ({reasons})" if reasons else "")
         )
 
-    written_pages = _write_pages(config.output_dir, pages, triaged.failed)
+    status_by_url = {item.final_url: _effective_status_code(item.result) for item in extracted}
+    written_pages = _write_pages(config.output_dir, pages, triaged.failed, status_by_url)
+
+    # Links were rewritten before knowing which pages would fail; point links to missing files back at the web.
+    missing_relpaths = {output_path.relpath for output_path in output_paths.values()} - {
+        page.relpath for page in written_pages
+    }
+    if missing_relpaths:
+        lookup = {key: relpath for key, relpath in link_lookup.items() if relpath not in missing_relpaths}
+        for page in written_pages:
+            markdown = render(item_by_url[page.url], page.relpath, lookup)
+            if markdown != page.markdown:
+                page.markdown = markdown
+                _write_file(config.output_dir, page.relpath, markdown)
 
     seed_host = urlparse(seed_final_url).netloc
     root_title = f"{seed_host} Documentation" if seed_host else "Documentation Index"
     toc_files = generate_toc_files(written_pages, nav_order=nav_order, root_title=root_title)
-    for relpath, content in toc_files.items():
-        _write_file(config.output_dir, relpath, content)
-    files = [page.relpath for page in written_pages] + list(toc_files)
+    written_toc_files, failed_toc_files = _write_toc_files(config.output_dir, toc_files)
+    files = [page.relpath for page in written_pages] + written_toc_files
 
     unfetched_count, hit_max_pages, hit_max_depth = await _analyze_unfetched_links(
         all_results, extracted, config, filter_chain
@@ -1494,7 +1528,8 @@ async def crawl_site(
         seed_url=config.url,
         output_dir=config.output_dir,
         page_count=len(written_pages),
-        toc_count=len(toc_files),
+        toc_count=len(written_toc_files),
+        failed_toc_files=failed_toc_files,
         failed_pages=triaged.failed,
         skipped_urls=triaged.skipped,
         seed_redirected_to=triaged.seed_redirected_to,

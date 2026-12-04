@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `CrawlSummary.failed_toc_files`, which lists the `index.md` files that could not be written; the CLI prints them at the end of a crawl.
+
 ### Fixed
 
 - Fix `crawl` following links to subdomains of the seed host (such as `v2.example.com` for `example.com`) when the scope covered the whole host or came from `--allow-all-paths` or a host-relative `--include`; subdomains now need a full-URL `--include` pattern.

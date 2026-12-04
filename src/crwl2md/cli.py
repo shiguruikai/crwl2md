@@ -433,6 +433,10 @@ def _run_command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
                 print(f"Failed pages ({len(summary.failed_pages)}):", file=sys.stderr)
                 for page in summary.failed_pages:
                     print(f"  - {page.url}: {page.reason}", file=sys.stderr)
+            if summary.failed_toc_files:
+                print(f"Failed index files ({len(summary.failed_toc_files)}):", file=sys.stderr)
+                for relpath, reason in summary.failed_toc_files.items():
+                    print(f"  - {relpath}: {reason}", file=sys.stderr)
             return 0
 
         parser.error(f"Unknown command: {args.command}")

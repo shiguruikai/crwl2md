@@ -161,10 +161,11 @@ async def test_crawl_site_handles_non_ascii_urls_that_chromium_reports_percent_e
 
 
 async def test_crawl_site_reports_pages_that_cannot_be_written_and_keeps_the_rest(tmp_path: Path):
+    docs_body = '<p>See <a href="sdk/start">Start</a> and <a href="guide">Guide</a>.</p>'
     fake_results = [
-        CrawlResult(url="https://example.com/docs/", html=_page("Docs"), success=True),
-        CrawlResult(url="https://example.com/docs/guide", html=_page("Guide"), success=True),
-        CrawlResult(url="https://example.com/docs/sdk/start", html=_page("Start"), success=True),
+        CrawlResult(url="https://example.com/docs/", html=_page("Docs", docs_body), success=True, status_code=200),
+        CrawlResult(url="https://example.com/docs/guide", html=_page("Guide"), success=True, status_code=200),
+        CrawlResult(url="https://example.com/docs/sdk/start", html=_page("Start"), success=True, status_code=200),
     ]
     out_dir = tmp_path / "out"
     out_dir.mkdir()
@@ -174,12 +175,33 @@ async def test_crawl_site_reports_pages_that_cannot_be_written_and_keeps_the_res
 
     summary = await crawl_site(config, crawler=_FakeCrawler(fake_results))
 
-    assert [(page.url, page.reason.startswith("Write failed: ")) for page in summary.failed_pages] == [
-        ("https://example.com/docs/sdk/start", True)
-    ]
+    assert [
+        (page.url, page.status_code, page.reason.startswith("Write failed: ")) for page in summary.failed_pages
+    ] == [("https://example.com/docs/sdk/start", 200, True)]
     assert summary.page_count == 2
     assert summary.files == ["guide.md", "index.md", "overview.md"]
     assert "sdk" not in (out_dir / "index.md").read_text(encoding="utf-8")
+    # The link to the unsaved page points back at the web instead of a missing file.
+    overview_text = (out_dir / "overview.md").read_text(encoding="utf-8")
+    assert "See [Start](https://example.com/docs/sdk/start) and [Guide](guide.md)." in overview_text
+
+
+async def test_crawl_site_reports_index_files_that_cannot_be_written_and_keeps_the_rest(tmp_path: Path):
+    fake_results = [
+        CrawlResult(url="https://example.com/docs/", html=_page("Docs"), success=True),
+        CrawlResult(url="https://example.com/docs/sub/a", html=_page("A"), success=True),
+    ]
+    out_dir = tmp_path / "out"
+    # A directory named `index.md` makes writing `sub/index.md` fail.
+    (out_dir / "sub" / "index.md").mkdir(parents=True)
+    config = CrawlConfig(url="https://example.com/docs/", output_dir=out_dir, force=True)
+
+    summary = await crawl_site(config, crawler=_FakeCrawler(fake_results))
+
+    assert list(summary.failed_toc_files) == ["sub/index.md"]
+    assert summary.failed_toc_files["sub/index.md"].startswith("Write failed: ")
+    assert (summary.page_count, summary.toc_count) == (2, 1)
+    assert summary.files == ["index.md", "overview.md", "sub/a.md"]
 
 
 async def test_crawl_site_raises_the_write_error_when_no_page_can_be_written(tmp_path: Path):

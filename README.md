@@ -315,8 +315,8 @@ timestamp: 2026-04-01T00:00:00Z
 ### Progress, Reporting, and Exit Codes
 
 - Per-page progress is printed to stderr during crawling (suppress with `--no-progress`). On completion, total page count, generated `index.md` count, and per-top-level-directory counts are printed to stdout.
-- Pages that fail to fetch (including HTTP 4xx/5xx responses) or to be written are not saved; their URLs and reasons are printed to stderr at the end of the run, along with any skipped out-of-scope URLs, seed redirect warnings, and unfetched in-scope link warnings.
-- Through the Python API, the same details are exposed on `CrawlSummary` (`failed_pages`, `skipped_urls`, `seed_redirected_to`, `unfetched_in_scope_links`, etc.).
+- Pages that could not be fetched (including HTTP 4xx/5xx responses), converted, or written are left out of the output, and links to them keep their original URLs. At the end of the run, their URLs and reasons are printed to stderr, along with any `index.md` files that could not be written, skipped out-of-scope URLs, seed redirect warnings, and unfetched in-scope link warnings.
+- Through the Python API, the same details are exposed on `CrawlSummary` (`failed_pages`, `failed_toc_files`, `skipped_urls`, `seed_redirected_to`, `unfetched_in_scope_links`, etc.).
 - CLI exit codes: `0` if at least one page is saved (even when some pages fail), `1` on fatal errors or when zero pages are saved, and `130` when interrupted with Ctrl+C.
 
 ## Troubleshooting
