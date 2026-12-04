@@ -470,7 +470,7 @@ def test_extract_markdown_lengthens_fence_for_code_containing_backtick_fences():
     assert md.endswith("After.")
 
 
-def test_extract_markdown_keeps_every_tab_panel_with_its_label():
+def test_extract_markdown_keeps_labeled_tab_panels_and_until_found_content_but_drops_hidden_nodes():
     html = """
     <html><body><main>
       <h1>Install</h1>
@@ -482,6 +482,7 @@ def test_extract_markdown_keeps_every_tab_panel_with_its_label():
         </div>
       </div>
       <p hidden>Hidden note</p>
+      <div hidden="until-found"><p>Collapsed answer.</p></div>
     </main></body></html>
     """
 
@@ -491,6 +492,7 @@ def test_extract_markdown_keeps_every_tab_panel_with_its_label():
     assert "**Yarn**\n\n```bash\nyarn add foo\n```" in md
     assert "- npm" not in md
     assert "Hidden note" not in md
+    assert "Collapsed answer." in md
 
 
 def test_extract_markdown_converts_starlight_asides_to_blockquotes():

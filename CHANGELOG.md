@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix pages failing to convert when an image `srcset` starts with a comma, and image URLs being cut at commas inside `srcset` URLs (such as Cloudinary `w_100,h_100`).
 - Fix nested admonitions and admonitions inside blockquotes losing their bold label, and nested Starlight / Zenn `<aside>` callouts being dropped.
+- Keep collapsed content marked `hidden="until-found"` instead of dropping it as hidden UI.
 
 ## [0.2.0] - 2026-11-24
 

@@ -69,6 +69,7 @@ _UNWANTED_TAGS: tuple[str, ...] = (
 # - .hash-link, .headerlink, .header-anchor: Heading permalink icons (Docusaurus, MkDocs / Zensical, VitePress).
 # - .sr-only, .visually-hidden, .is-hidden, [hidden]: Screen-reader-only utility text and hidden DOM nodes (VitePress, MDN, Zensical, Microsoft Learn).
 #   Inactive tab panels are also `hidden` but hold real content, so they are kept and labeled by `_label_tab_panels`.
+#   `hidden="until-found"` marks collapsed content that find-in-page reveals, so it is kept as well.
 # - dialog:not([open]), [role="tooltip"]: Closed native modal dialogs and floating hover tooltips (Qiita, generic apps).
 _UNWANTED_SELECTORS: tuple[str, ...] = (
     ".breadcrumbs",
@@ -100,7 +101,7 @@ _UNWANTED_SELECTORS: tuple[str, ...] = (
     ".sr-only",
     ".visually-hidden",
     '.is-hidden:not([role="tabpanel"])',
-    '[hidden]:not([role="tabpanel"])',
+    '[hidden]:not([role="tabpanel"]):not([hidden="until-found" i])',
     "dialog:not([open])",
     '[role="tooltip"]',
 )
