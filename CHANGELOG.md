@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix `crawl` aborting without writing any file when a URL segment exceeds the file name length limit; long segments are now shortened with a hash suffix, and a page that still cannot be written is listed as failed instead.
 - Fix `index.md` treating a crawled page named `overview` as its directory's overview page, which replaced the directory's title and description with that page's.
 - Fix directories whose names differ only in letter case overwriting each other's `index.md` on Windows and macOS; they now share the first spelling.
+- Fix the built-in content-ready wait checking a different container from the one converted on Zenn scraps and pages with nested `<article>` elements, which could make it wait until the timeout or stop before the content rendered.
 
 ## [0.2.0] - 2026-11-24
 

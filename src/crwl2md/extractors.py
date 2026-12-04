@@ -5,7 +5,7 @@ import html as html_lib
 import json
 import re
 import unicodedata
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 from urllib.parse import unquote, urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
@@ -15,25 +15,35 @@ from pydantic import BaseModel
 
 from crwl2md.markdown_code import escape_html_tag_starts, iter_lines_with_code_flag
 
-# Ordered from framework-specific content containers to generic HTML/ARIA landmarks:
+
+class MainContainerRule(NamedTuple):
+    """A CSS selector for the main content container, shared by extraction and the crawler's content wait."""
+
+    selector: str
+    # Containers that a page may repeat (such as one per post) are used only when exactly one matches.
+    unique: bool = False
+
+
+# Ordered from framework-specific content containers to generic HTML/ARIA landmarks, falling back to <body>:
 # - .theme-doc-markdown: Docusaurus article body (excludes breadcrumbs, TOC, and pagination inside <main>).
 # - .md-content: MkDocs Material / Zensical content column (excludes .md-sidebar inside <main class="md-main">).
 # - .vp-doc: VitePress rendered Markdown container (excludes .VPDocFooter and .VPDocAside inside <main>).
 # - .it-MdContent: Qiita article Markdown body (excludes action bars, hidden modals, and signup CTAs).
-# - .znc: Zenn article Markdown body outside `#discuss` (excludes floating actions, metadata chrome, and comments).
+# - .znc: Zenn article Markdown body outside `#discuss` (excludes floating actions, metadata chrome, and comments);
+#   Zenn scraps have one per post and fall through so that no post is dropped.
 # - main: Standard HTML5 main landmark (MDN <main id="content">, generic docs).
 # - [role="main"]: ARIA main landmark (MkDocs default theme <div role="main">, Sphinx themes).
-# - article, body: Fallbacks for blog/article pages without a main landmark.
-_MAIN_SELECTORS: tuple[str, ...] = (
-    ".theme-doc-markdown",
-    ".md-content",
-    ".vp-doc",
-    ".it-MdContent",
-    ".znc",
-    "main",
-    '[role="main"]',
-    "article",
-    "body",
+# - article: Fallback for blog/article pages without a main landmark when one top-level <article> exists.
+# The browser also evaluates these selectors with `querySelectorAll`, so they must stay standard CSS.
+MAIN_CONTAINER_RULES: tuple[MainContainerRule, ...] = (
+    MainContainerRule(".theme-doc-markdown"),
+    MainContainerRule(".md-content"),
+    MainContainerRule(".vp-doc"),
+    MainContainerRule(".it-MdContent"),
+    MainContainerRule(".znc:not(#discuss .znc)", unique=True),
+    MainContainerRule("main"),
+    MainContainerRule('[role="main"]'),
+    MainContainerRule("article:not(article article)", unique=True),
 )
 
 # Non-content HTML elements inside main containers across tested documentation frameworks:
@@ -609,21 +619,12 @@ def extract_base_url(html: str, page_url: str = "") -> str:
 
 
 def _select_main_container(soup: BeautifulSoup) -> Tag:
-    for selector in _MAIN_SELECTORS:
-        if selector == ".znc":
-            # Zenn articles have one `.znc` body outside `#discuss`; scraps have multiple and should not be truncated.
-            top_znc = [el for el in soup.select(".znc") if el.find_parent(id="discuss") is None]
-            if len(top_znc) == 1:
-                return top_znc[0]
-            continue
-        if selector == "article":
-            top_articles = [el for el in soup.select("article") if el.find_parent("article") is None]
-            if len(top_articles) == 1:
-                return top_articles[0]
-            continue
-        if (el := soup.select_one(selector)) is not None:
-            return el
-    return soup
+    for rule in MAIN_CONTAINER_RULES:
+        matches = soup.select(rule.selector, limit=2 if rule.unique else 1)
+        if len(matches) == 1:
+            return matches[0]
+    body = soup.select_one("body")
+    return body if body is not None else soup
 
 
 def _clean_heading_text(heading: Tag) -> str:

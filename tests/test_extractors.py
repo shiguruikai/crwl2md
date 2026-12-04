@@ -771,6 +771,20 @@ def test_extract_markdown_keeps_all_articles_when_multiple_exist_without_main():
     assert "Footer" not in md
 
 
+def test_extract_markdown_selects_the_top_level_article_containing_nested_articles():
+    html = """
+    <html><body>
+      <header><p>Site header</p></header>
+      <article><h1>Post</h1><p>Post body.</p><article><p>Reply body.</p></article></article>
+      <footer>Footer</footer>
+    </body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == "# Post\n\nPost body.\n\nReply body."
+
+
 def test_extract_page_metadata_ignores_site_name_heading_outside_main_content():
     html = """
     <html><head><title>Real Page Title | Site</title></head><body>

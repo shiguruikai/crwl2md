@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import posixpath
 import re
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from crawl4ai import BrowserConfig, CrawlResult, FilterChain
 
 from crwl2md.extractors import (
+    MAIN_CONTAINER_RULES,
     extract_base_url,
     extract_first_paragraph_description,
     extract_markdown,
@@ -50,19 +52,17 @@ _NON_HTML_ASSET_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Wait until the main content container has meaningful text so client-rendered pages finish hydrating.
-# When no content container exists yet, wait for `document.readyState === 'complete'` before falling back to
-# `document.body` so initial cookie banners or shells on SPAs do not satisfy the check before JS mounts the app.
+# Wait until the main content container that extraction will convert has meaningful text so client-rendered pages
+# finish hydrating. When no content container exists yet, wait for `document.readyState === 'complete'` before falling
+# back to `document.body` so initial cookie banners or shells on SPAs do not satisfy the check before JS mounts the app.
 # Crawl4AI's `csp_compliant_wait` returns False on timeout without failing the page, so short pages still succeed.
 _CONTENT_READY_JS = (
     "js:() => {"
-    " const selectors = ['.theme-doc-markdown', '.md-content', '.vp-doc', '.it-MdContent', '.znc', 'main', '[role=\"main\"]'];"
-    " for (const sel of selectors) {"
-    "  const el = document.querySelector(sel);"
-    "  if (el) return (el.innerText || '').trim().length >= 200;"
+    f" const rules = {json.dumps([[rule.selector, rule.unique] for rule in MAIN_CONTAINER_RULES])};"
+    " for (const [selector, unique] of rules) {"
+    "  const found = document.querySelectorAll(selector);"
+    "  if (found.length === 1 || (found.length > 1 && !unique)) return (found[0].innerText || '').trim().length >= 200;"
     " }"
-    " const articles = document.querySelectorAll('article');"
-    " if (articles.length === 1) return (articles[0].innerText || '').trim().length >= 200;"
     " if (document.readyState !== 'complete') return false;"
     " return Boolean(document.body && (document.body.innerText || '').trim().length >= 200);"
     "}"
