@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from itertools import takewhile
-from typing import Literal, cast
+from typing import Literal, NamedTuple, cast
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse
 
 from pydantic import BaseModel
@@ -44,6 +44,8 @@ class CrawledPageDoc(BaseModel):
     title: str
     description: str
     markdown: str
+    # Set from `OutputPath.is_dir_overview`; the page then titles and describes its directory in `index.md`.
+    is_dir_overview: bool = False
 
 
 # Matches Crawl4AI's `normalize_url_for_deep_crawl` tracking-parameter list so links resolve to crawled pages.
@@ -113,7 +115,25 @@ def _allocate_unique_path(candidate: str, used: set[str]) -> str:
     return unique
 
 
-def compute_relative_paths(urls: Sequence[str], seed_url: str) -> dict[str, str]:
+def _reuse_dir_spelling(dir_parts: list[str], spellings: dict[str, str]) -> list[str]:
+    # Windows and macOS treat `API/` and `api/` as one directory, so every page and `index.md` placed under either
+    # spelling goes to the directory spelled first.
+    resolved = ""
+    for part in dir_parts:
+        candidate = f"{resolved}/{part}" if resolved else part
+        resolved = spellings.setdefault(candidate.casefold(), candidate)
+    return resolved.split("/") if resolved else []
+
+
+class OutputPath(NamedTuple):
+    """Output location of a crawled page."""
+
+    relpath: str
+    # True when the page stands for its directory (a URL with descendant pages or an `index` page).
+    is_dir_overview: bool
+
+
+def compute_relative_paths(urls: Sequence[str], seed_url: str) -> dict[str, OutputPath]:
     """Map crawled URLs to collision-free relative `.md` file paths under the output root."""
     if not urls:
         return {}
@@ -154,9 +174,7 @@ def compute_relative_paths(urls: Sequence[str], seed_url: str) -> dict[str, str]
         parent_lists = [segs_by_key[k] if k in dir_parent_keys else segs_by_key[k][:-1] for k in unique_keys]
         common_prefix = [col[0] for col in takewhile(lambda col: len(set(col)) == 1, zip(*parent_lists, strict=False))]
 
-    used_paths: set[str] = set()
-    result: dict[str, str] = {}
-
+    planned: list[tuple[str, list[str], str, bool]] = []
     for key in unique_keys:
         parsed = parsed_by_key[key]
         rel_segs = list(segs_by_key[key][len(common_prefix) :] if not multi_host else segs_by_key[key])
@@ -167,22 +185,31 @@ def compute_relative_paths(urls: Sequence[str], seed_url: str) -> dict[str, str]
         if key in dir_parent_keys or not rel_segs:
             dir_parts = [_sanitize_segment(s) for s in rel_segs]
             leaf = "overview"
+            is_dir_overview = True
         else:
             dir_parts = [_sanitize_segment(s) for s in rel_segs[:-1]]
             leaf = _sanitize_segment(_strip_doc_extension(rel_segs[-1]))
-            if leaf.lower() == "index":
+            is_dir_overview = leaf.lower() == "index"
+            if is_dir_overview:
                 leaf = "overview"
 
         if parsed.query:
             query_hash = hashlib.sha1(parsed.query.encode("utf-8")).hexdigest()[:6]
             leaf = f"{leaf}-{query_hash}"
 
-        relpath = "/".join([*dir_parts, f"{leaf}.md"]) if dir_parts else f"{leaf}.md"
-        unique_relpath = _allocate_unique_path(relpath, used_paths)
-        for orig_url in key_to_originals[key]:
-            result[orig_url] = unique_relpath
+        planned.append((key, dir_parts, leaf, is_dir_overview))
 
-    return result
+    used_paths: set[str] = set()
+    dir_spellings: dict[str, str] = {}
+    path_by_key: dict[str, OutputPath] = {}
+
+    # Directory overviews claim `overview.md` before a page that is merely named "overview" (stable sort).
+    for key, dir_parts, leaf, is_dir_overview in sorted(planned, key=lambda plan: not plan[3]):
+        resolved_dir = _reuse_dir_spelling(dir_parts, dir_spellings)
+        relpath = "/".join([*resolved_dir, f"{leaf}.md"])
+        path_by_key[key] = OutputPath(_allocate_unique_path(relpath, used_paths), is_dir_overview)
+
+    return {orig_url: path_by_key[key] for key in unique_keys for orig_url in key_to_originals[key]}
 
 
 def _link_target(relpath: str) -> str:
@@ -339,8 +366,8 @@ def generate_toc_files(
         rel_dir = posixpath.dirname(page.relpath)
         all_dirs.add(rel_dir)
         pages_by_dir.setdefault(rel_dir, []).append(page)
-        if posixpath.basename(page.relpath) == "overview.md":
-            overview_by_dir[rel_dir] = page
+        if page.is_dir_overview:
+            overview_by_dir.setdefault(rel_dir, page)
 
         parent = rel_dir
         while parent:

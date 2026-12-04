@@ -1322,8 +1322,8 @@ async def crawl_site(
         if item.description_from_meta and meta_description_counts[item.description] >= 2:
             item.description = extract_first_paragraph_description(item.raw_markdown) or item.title
 
-    url_to_relpath = compute_relative_paths([page.final_url for page in extracted], config.url)
-    link_lookup = build_link_lookup(url_to_relpath)
+    output_paths = compute_relative_paths([page.final_url for page in extracted], config.url)
+    link_lookup = build_link_lookup({url: output_path.relpath for url, output_path in output_paths.items()})
     # Links written against a pre-redirect URL should resolve to the page that the redirect led to.
     for requested_url, final_url in triaged.redirects.items():
         if (target := link_lookup.get(normalize_url_key(final_url))) is not None:
@@ -1345,7 +1345,7 @@ async def crawl_site(
 
     pages: list[CrawledPageDoc] = []
     for item in extracted:
-        relpath = url_to_relpath[item.final_url]
+        relpath, is_dir_overview = output_paths[item.final_url]
         try:
             rewritten = rewrite_markdown_links(item.raw_markdown, item.link_base_url, relpath, link_lookup)
             if resolved_fields is not None:
@@ -1376,6 +1376,7 @@ async def crawl_site(
                 title=item.title,
                 description=item.description,
                 markdown=final_md,
+                is_dir_overview=is_dir_overview,
             )
         )
 

@@ -280,7 +280,7 @@ output/
 - Common path prefixes shared across all crawled pages are stripped. Crawling `/docs/intro` and `/docs/commands/create` produces `intro.md` and `commands/create.md`. When a crawl spans multiple hosts, pages are grouped under per-host directories.
 - A URL that has descendant pages is saved as `overview.md` in its directory (for example, `/commands` becomes `commands/overview.md` when `/commands/create` also exists). `index.md` is reserved for generated tables of contents.
 - Percent-encoded URL segments are decoded into readable filenames, and characters invalid in filenames are replaced with `_`. Segments longer than 200 bytes in UTF-8 are shortened and given a hash suffix.
-- Colliding output paths receive `-2`, `-3`, ... suffixes. URLs differing only in query parameters receive a short query hash suffix.
+- Colliding output paths receive `-2`, `-3`, ... suffixes, and directories whose names differ only in letter case share the first spelling (Windows and macOS treat them as one). URLs differing only in query parameters receive a short query hash suffix.
 - Links to crawled pages are rewritten to relative `.md` paths; all other relative links and images are rewritten to absolute URLs.
 - Entries in `index.md` follow the link order from the seed page's sidebar navigation; pages absent from the sidebar are sorted by path.
 

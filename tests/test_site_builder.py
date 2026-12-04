@@ -10,6 +10,7 @@ import pytest
 from crwl2md.site_builder import (
     FRONTMATTER_FIELDS,
     CrawledPageDoc,
+    OutputPath,
     build_link_lookup,
     compute_relative_paths,
     format_frontmatter,
@@ -18,6 +19,10 @@ from crwl2md.site_builder import (
     parse_frontmatter_fields,
     rewrite_markdown_links,
 )
+
+
+def _relpaths(mapping: dict[str, OutputPath]) -> dict[str, str]:
+    return {url: output_path.relpath for url, output_path in mapping.items()}
 
 
 @pytest.mark.parametrize(
@@ -55,11 +60,53 @@ def test_compute_relative_paths_strips_common_prefix_and_avoids_index_collision(
 
     mapping = compute_relative_paths(urls, seed_url)
 
-    assert mapping["https://docs.example.com/docs/"] == "overview.md"
-    assert mapping["https://docs.example.com/docs/sdk/"] == "sdk/overview.md"
-    assert mapping["https://docs.example.com/docs/sdk/getting-started/"] == "sdk/getting-started.md"
-    assert mapping["https://docs.example.com/docs/cli/intro.html"] == "cli/intro.md"
-    assert mapping["https://docs.example.com/docs/cli/index"] == "cli/overview.md"
+    assert mapping == {
+        "https://docs.example.com/docs/": OutputPath("overview.md", is_dir_overview=True),
+        "https://docs.example.com/docs/sdk/": OutputPath("sdk/overview.md", is_dir_overview=True),
+        "https://docs.example.com/docs/sdk/getting-started/": OutputPath(
+            "sdk/getting-started.md", is_dir_overview=False
+        ),
+        "https://docs.example.com/docs/cli/intro.html": OutputPath("cli/intro.md", is_dir_overview=False),
+        "https://docs.example.com/docs/cli/index": OutputPath("cli/overview.md", is_dir_overview=True),
+    }
+
+
+def test_compute_relative_paths_gives_overview_md_to_directory_overviews_before_pages_named_overview():
+    urls = [
+        "https://example.com/docs/start/overview",
+        "https://example.com/docs/start/install",
+        "https://example.com/docs/api/overview",
+        "https://example.com/docs/api/",
+        "https://example.com/docs/api/auth",
+    ]
+
+    mapping = compute_relative_paths(urls, "https://example.com/docs/")
+
+    assert mapping == {
+        "https://example.com/docs/start/overview": OutputPath("start/overview.md", is_dir_overview=False),
+        "https://example.com/docs/start/install": OutputPath("start/install.md", is_dir_overview=False),
+        "https://example.com/docs/api/overview": OutputPath("api/overview-2.md", is_dir_overview=False),
+        "https://example.com/docs/api/": OutputPath("api/overview.md", is_dir_overview=True),
+        "https://example.com/docs/api/auth": OutputPath("api/auth.md", is_dir_overview=False),
+    }
+
+
+def test_compute_relative_paths_merges_directories_that_differ_only_by_case():
+    urls = [
+        "https://example.com/docs/API/foo",
+        "https://example.com/docs/api/bar",
+        "https://example.com/docs/api/foo",
+        "https://example.com/docs/x",
+    ]
+
+    mapping = _relpaths(compute_relative_paths(urls, "https://example.com/docs/"))
+
+    assert mapping == {
+        "https://example.com/docs/API/foo": "API/foo.md",
+        "https://example.com/docs/api/bar": "API/bar.md",
+        "https://example.com/docs/api/foo": "API/foo-2.md",
+        "https://example.com/docs/x": "x.md",
+    }
 
 
 def test_compute_relative_paths_namespaces_multiple_hosts():
@@ -68,7 +115,7 @@ def test_compute_relative_paths_namespaces_multiple_hosts():
         "https://api.example.com/v1/auth",
     ]
 
-    mapping = compute_relative_paths(urls, urls[0])
+    mapping = _relpaths(compute_relative_paths(urls, urls[0]))
 
     assert mapping["https://docs.example.com/sdk/start"] == "docs.example.com/sdk/start.md"
     assert mapping["https://api.example.com/v1/auth"] == "api.example.com/v1/auth.md"
@@ -81,7 +128,7 @@ def test_compute_relative_paths_never_leaves_the_output_root():
         "https://example.com/docs/../secret/..",
     ]
 
-    mapping = compute_relative_paths(urls, urls[0])
+    mapping = _relpaths(compute_relative_paths(urls, urls[0]))
 
     assert all(".." not in relpath.split("/") for relpath in mapping.values())
     assert mapping["https://example.com/docs/x/../../../../evil"] == "evil.md"
@@ -90,7 +137,7 @@ def test_compute_relative_paths_never_leaves_the_output_root():
 def test_compute_relative_paths_drops_trailing_dots_that_windows_would_strip():
     urls = ["https://example.com/docs/v1./intro", "https://example.com/docs/v2/notes."]
 
-    mapping = compute_relative_paths(urls, "https://example.com/docs/")
+    mapping = _relpaths(compute_relative_paths(urls, "https://example.com/docs/"))
 
     assert mapping == {
         "https://example.com/docs/v1./intro": "v1/intro.md",
@@ -106,7 +153,7 @@ def test_compute_relative_paths_avoids_windows_reserved_device_names(tmp_path: P
         "https://example.com/docs/console",
     ]
 
-    mapping = compute_relative_paths(urls, "https://example.com/docs/")
+    mapping = _relpaths(compute_relative_paths(urls, "https://example.com/docs/"))
 
     assert mapping == {
         "https://example.com/docs/con": "con_.md",
@@ -124,7 +171,7 @@ def test_compute_relative_paths_avoids_windows_reserved_device_names(tmp_path: P
 def test_compute_relative_paths_separates_paths_that_differ_only_by_case():
     urls = ["https://example.com/docs/API", "https://example.com/docs/api"]
 
-    mapping = compute_relative_paths(urls, "https://example.com/docs/")
+    mapping = _relpaths(compute_relative_paths(urls, "https://example.com/docs/"))
 
     assert mapping == {"https://example.com/docs/API": "API.md", "https://example.com/docs/api": "api-2.md"}
 
@@ -136,7 +183,7 @@ def test_compute_relative_paths_decodes_percent_encoded_segments():
         "https://example.com/docs/%2e%2e/%2e%2e/escape",
     ]
 
-    mapping = compute_relative_paths(urls, "https://example.com/docs/")
+    mapping = _relpaths(compute_relative_paths(urls, "https://example.com/docs/"))
 
     assert mapping == {
         "https://example.com/docs/%E3%81%AF%E3%81%98%E3%82%81%E3%81%AB": "はじめに.md",
@@ -153,7 +200,7 @@ def test_compute_relative_paths_shortens_segments_that_exceed_file_name_limits()
         f"https://example.com/docs/{'a' * 300}?page=2",
     ]
 
-    mapping = compute_relative_paths(urls, "https://example.com/docs/")
+    mapping = _relpaths(compute_relative_paths(urls, "https://example.com/docs/"))
 
     relpaths = list(mapping.values())
     assert len(set(relpaths)) == 3
@@ -166,7 +213,7 @@ def test_compute_relative_paths_shortens_segments_that_exceed_file_name_limits()
 def test_compute_relative_paths_separates_pages_that_differ_only_by_query():
     urls = ["https://example.com/docs/list?page=1", "https://example.com/docs/list?page=2"]
 
-    mapping = compute_relative_paths(urls, "https://example.com/docs/")
+    mapping = _relpaths(compute_relative_paths(urls, "https://example.com/docs/"))
 
     relpaths = list(mapping.values())
     assert len(set(relpaths)) == 2
@@ -313,6 +360,33 @@ def test_generate_toc_files_respects_nav_order_and_subdirectories():
 
     sdk_toc = tocs["sdk/index.md"]
     assert sdk_toc.index("Getting Started") < sdk_toc.index("Actions")
+
+
+def test_generate_toc_files_titles_directories_only_from_directory_overviews():
+    pages = [
+        CrawledPageDoc(
+            url="https://docs.example.com/docs/start/overview",
+            relpath="start/overview.md",
+            title="Overview",
+            description="A page that is merely named overview.",
+            markdown="# Overview\n",
+        ),
+        CrawledPageDoc(
+            url="https://docs.example.com/docs/api/",
+            relpath="api/overview.md",
+            title="API Reference",
+            description="Every endpoint.",
+            markdown="# API Reference\n",
+            is_dir_overview=True,
+        ),
+    ]
+
+    tocs = generate_toc_files(pages)
+
+    assert "- [Start](start/index.md)\n" in tocs["index.md"]
+    assert "- [API Reference](api/index.md) - Every endpoint." in tocs["index.md"]
+    assert tocs["start/index.md"].startswith("# Start\n\n## Index\n")
+    assert tocs["api/index.md"].startswith("# API Reference\n\nEvery endpoint.\n")
 
 
 def test_generate_toc_files_escapes_brackets_in_link_labels():

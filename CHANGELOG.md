@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep collapsed content marked `hidden="until-found"` instead of dropping it as hidden UI.
 - Escape tag names written as text (such as `&lt;script&gt;`) in Markdown prose and `index.md` entries so that they are not rendered as raw HTML.
 - Fix `crawl` aborting without writing any file when a URL segment exceeds the file name length limit; long segments are now shortened with a hash suffix, and a page that still cannot be written is listed as failed instead.
+- Fix `index.md` treating a crawled page named `overview` as its directory's overview page, which replaced the directory's title and description with that page's.
+- Fix directories whose names differ only in letter case overwriting each other's `index.md` on Windows and macOS; they now share the first spelling.
 
 ## [0.2.0] - 2026-11-24
 
