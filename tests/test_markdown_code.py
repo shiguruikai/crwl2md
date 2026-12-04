@@ -89,3 +89,11 @@ def test_escape_html_tag_starts_escapes_only_text_that_could_open_raw_html():
     escaped = escape_html_tag_starts(text)
 
     assert escaped == r"Use \<script>, \</div>, \<!-- note -->, \<?php, \<https://example.com>, 1 < 2, and a <= b."
+
+
+def test_escape_html_tag_starts_also_escapes_backslashes_in_front_of_the_tag():
+    text = r"Write \<b> or \\<i>, and keep C:\ < D:\."
+
+    escaped = escape_html_tag_starts(text)
+
+    assert escaped == r"Write \\\<b> or \\\\\<i>, and keep C:\ < D:\."

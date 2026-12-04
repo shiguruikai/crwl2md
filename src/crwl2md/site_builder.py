@@ -13,7 +13,12 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse
 
 from pydantic import BaseModel
 
-from crwl2md.markdown_code import escape_html_tag_starts, iter_lines_with_code_flag, sub_outside_code_spans
+from crwl2md.markdown_code import (
+    UNESCAPED_LT_PREFIX,
+    escape_html_tag_starts,
+    iter_lines_with_code_flag,
+    sub_outside_code_spans,
+)
 from crwl2md.urls import canonicalize_url
 
 FrontmatterField = Literal["title", "description", "source", "timestamp"]
@@ -33,8 +38,8 @@ _LINK_TARGET_UNSAFE_RE = re.compile(r"[\s%#()]")
 _MD_INLINE_LINK_RE = re.compile(
     r'(!?)\[((?:[^\[\]]|\[[^\]]*\])*)\]\(((?:[^()\s]|\([^()\s]*\))+)(\s+(?:"[^"]*"|\'[^\']*\'))?\)'
 )
-# Skips `\<img`, which is escaped literal text rather than an image tag.
-_HTML_IMG_SRC_RE = re.compile(r'(?<!\\)(<img\b[^>]*?\bsrc=")([^"]+)("[^>]*>)', re.IGNORECASE)
+# Skips `\<img`, which is escaped literal text rather than an image tag; group 1 keeps the backslashes before a real tag.
+_HTML_IMG_SRC_RE = re.compile(rf'({UNESCAPED_LT_PREFIX}<img\b[^>]*?\bsrc=")([^"]+)("[^>]*>)', re.IGNORECASE)
 
 
 class CrawledPageDoc(BaseModel):

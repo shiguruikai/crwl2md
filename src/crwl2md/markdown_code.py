@@ -7,13 +7,19 @@ from collections.abc import Callable, Iterator
 _QUOTE_PREFIX_RE = re.compile(r"^[ \t>]*")
 _FENCE_RE = re.compile(r"^([ \t>]*)(`{3,}|~{3,})")
 _BACKTICK_RUN_RE = re.compile(r"`+")
-# CommonMark reads `<` followed by a letter, `/`, `!`, or `?` as the start of raw HTML or an autolink.
-_HTML_TAG_START_RE = re.compile(r"<(?=[A-Za-z/!?])")
+# CommonMark reads `<` followed by a letter, `/`, `!`, or `?` as the start of raw HTML or an autolink. Backslashes
+# right before it are captured because each pair of them only escapes itself and would leave the `<` active.
+_HTML_TAG_START_RE = re.compile(r"(\\*)<(?=[A-Za-z/!?])")
+# Matches an even run of backslashes (or none) in front of a `<`, i.e. a `<` that Markdown leaves unescaped.
+UNESCAPED_LT_PREFIX = r"(?<!\\)(?:\\\\)*"
 
 
 def escape_html_tag_starts(text: str) -> str:
-    """Backslash-escape each `<` in Markdown prose that could open raw HTML, leaving `1 < 2` and the like as is."""
-    return _HTML_TAG_START_RE.sub(r"\\<", text)
+    """Backslash-escape each `<` in Markdown prose that could open raw HTML or an autolink, leaving `1 < 2` as is.
+
+    Backslashes already in front of such a `<` are escaped too, so that `\\<b>` in the text stays literal.
+    """
+    return _HTML_TAG_START_RE.sub(lambda match: match.group(1) * 2 + "\\<", text)
 
 
 def iter_lines_with_code_flag(markdown: str) -> Iterator[tuple[str, bool]]:

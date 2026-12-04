@@ -309,6 +309,18 @@ def test_rewrite_markdown_links_leaves_inline_code_untouched():
     assert rewritten == "Write `[Intro](/docs/intro)` to link to [`intro`](intro.md)."
 
 
+def test_rewrite_markdown_links_resolves_real_img_tags_but_not_escaped_tag_text():
+    # An odd run of backslashes escapes the `<`; an even run is literal backslashes in front of a real tag.
+    markdown = r'<img src="a.png"> \<img src="b.png"> \\<img src="c.png"> \\\<img src="d.png">'
+
+    rewritten = rewrite_markdown_links(markdown, "https://docs.example.com/guide/", "guide.md", {})
+
+    assert rewritten == (
+        r'<img src="https://docs.example.com/guide/a.png"> \<img src="b.png"> '
+        r'\\<img src="https://docs.example.com/guide/c.png"> \\\<img src="d.png">'
+    )
+
+
 def test_rewrite_markdown_links_matches_pages_regardless_of_html_extension():
     link_lookup = build_link_lookup(
         {
@@ -463,6 +475,27 @@ def test_generate_toc_files_escapes_tag_names_in_titles_and_descriptions():
     tocs = generate_toc_files(pages)
 
     assert r"- [The \<dialog> element](dialog.md) - Use \<dialog> when 1 < 2." in tocs["index.md"]
+
+
+def test_generate_toc_files_escapes_tag_names_in_directory_headings_and_backslashes_before_them():
+    pages = [
+        CrawledPageDoc(
+            url="https://docs.example.com/docs/api/",
+            relpath="api/overview.md",
+            title=r"The \<api> section",
+            description="Use <api> here.",
+            markdown="# The api section\n",
+            is_dir_overview=True,
+        ),
+        CrawledPageDoc(
+            url="https://docs.example.com/docs/api/a", relpath="api/a.md", title="A", description="", markdown="# A\n"
+        ),
+    ]
+
+    tocs = generate_toc_files(pages)
+
+    assert r"- [The \\\<api> section](api/index.md) - Use \<api> here." in tocs["index.md"]
+    assert tocs["api/index.md"].startswith(r"# The \\\<api> section" + "\n\nUse \\<api> here.\n")
 
 
 def test_generate_toc_files_encodes_spaces_in_link_targets():

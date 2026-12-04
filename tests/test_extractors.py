@@ -316,19 +316,30 @@ def test_extract_markdown_keeps_escaped_tag_names_in_prose_literal():
     <html><head><title>Docs</title></head><body><main>
       <h1>The &lt;script&gt; element</h1>
       <p>Wrap it in &lt;div class="x"&gt; when 1 &lt; 2, and write <code>&lt;br&gt;</code> in code.</p>
-      <p><img src="real.png" alt="Real"> and the text &lt;img src="fake.png"&gt;.</p>
+      <p><img src="real.png" alt="Real"> and the text &lt;img src="fake.png"&gt; or \\&lt;b&gt;.</p>
     </main></body></html>
     """
 
     md = extract_markdown(html, url="https://docs.example.com/guide/")
     meta = extract_page_metadata(html, md)
-    rewritten = rewrite_markdown_links(md, "https://docs.example.com/guide/", "", {})
 
-    assert md.startswith("# The \\<script> element\n")
-    assert 'Wrap it in \\<div class="x"> when 1 < 2, and write `<br>` in code.' in md
+    assert md.startswith(r"# The \<script> element" + "\n")
+    assert r'Wrap it in \<div class="x"> when 1 < 2, and write `<br>` in code.' in md
+    # A backslash already in the text is escaped too; otherwise `\\<b>` would let `<b>` through as raw HTML.
+    assert (
+        r'<img src="https://docs.example.com/guide/real.png" alt="Real"> and the text \<img src="fake.png"> or \\\<b>.'
+        in md
+    )
     assert meta.title == "The <script> element"
-    assert '<img src="https://docs.example.com/guide/real.png" alt="Real">' in rewritten
-    assert 'the text \\<img src="fake.png">.' in rewritten
+
+
+def test_extract_page_metadata_strips_sub_and_sup_tags_but_not_escaped_tag_names():
+    html = "<html><body><main><p>H<sub>2</sub>O uses &lt;sub&gt; and \\&lt;sup&gt;.</p></main></body></html>"
+    md = extract_markdown(html)
+
+    meta = extract_page_metadata(html, md)
+
+    assert meta.description == r"H2O uses <sub> and \<sup>."
 
 
 def test_extract_markdown_handles_mdn_patterns():

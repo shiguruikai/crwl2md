@@ -13,7 +13,7 @@ from bs4.element import Comment, NavigableString, PageElement
 from markdownify import MarkdownConverter
 from pydantic import BaseModel
 
-from crwl2md.markdown_code import escape_html_tag_starts, iter_lines_with_code_flag
+from crwl2md.markdown_code import UNESCAPED_LT_PREFIX, escape_html_tag_starts, iter_lines_with_code_flag
 from crwl2md.urls import canonicalize_url, url_host
 
 
@@ -158,9 +158,10 @@ _NON_LANGUAGE_NAMES = frozenset({"default", "none", "null", "plain", "plaintext"
 # Matches empty or symbol-only heading permalink anchors (\u200b in Docusaurus/VitePress, #/¶ in Zensical, \uf0c1 in MkDocs).
 _HEADING_ANCHOR_TEXT_RE = re.compile(r"^[\u200b#\u00b6\uf0c1\s]*$")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-# A backslash before `<` marks literal text that `escape_html_tag_starts` kept from becoming a tag.
-_HTML_IMG_TAG_RE = re.compile(r"(?<!\\)<img\b[^>]*>", re.IGNORECASE)
-_SUB_SUP_TAG_RE = re.compile(r"(?<!\\)</?(?:sub|sup)>", re.IGNORECASE)
+# An odd run of backslashes before `<` marks literal text that `escape_html_tag_starts` kept from becoming a tag; the
+# even run in front of a real tag is captured so that removing the tag keeps it.
+_HTML_IMG_TAG_RE = re.compile(rf"({UNESCAPED_LT_PREFIX})<img\b[^>]*>", re.IGNORECASE)
+_SUB_SUP_TAG_RE = re.compile(rf"({UNESCAPED_LT_PREFIX})</?(?:sub|sup)>", re.IGNORECASE)
 # Strips unescaped inline formatting tokens and word-boundary `_` emphasis while preserving `snake_case` identifiers.
 _MD_FORMAT_RE = re.compile(r"(?<!\\)[*`~]|(?<![\\\w])_|(?<!\\)_(?!\w)")
 # Matches the backslash escapes markdownify adds in front of literal punctuation.
@@ -707,8 +708,8 @@ def extract_markdown(html: str, url: str = "") -> str:
 
 
 def _to_plain_text(inline_markdown: str) -> str:
-    text = _HTML_IMG_TAG_RE.sub("", inline_markdown)
-    text = _SUB_SUP_TAG_RE.sub("", text)
+    text = _HTML_IMG_TAG_RE.sub(r"\1", inline_markdown)
+    text = _SUB_SUP_TAG_RE.sub(r"\1", text)
     text = _MD_LINK_RE.sub(r"\1", text)
     text = _MD_FORMAT_RE.sub("", text)
     text = _MD_ESCAPE_RE.sub(r"\1", text)
