@@ -450,6 +450,17 @@ def test_extract_markdown_collapses_blank_lines_in_prose():
     assert md == "# Title\n\nOne\n\nTwo"
 
 
+def test_extract_markdown_collapses_spaces_left_by_removed_inline_elements():
+    html = (
+        '<html><body><main><p>Press <span class="material-icons">settings</span> then save.</p>'
+        "<p>Run <button>Copy</button> it.</p></main></body></html>"
+    )
+
+    md = extract_markdown(html)
+
+    assert md == "Press then save.\n\nRun it."
+
+
 def test_extract_markdown_keeps_line_breaks_as_backslash_breaks():
     html = "<html><body><main><h1>Address</h1><p>Line one<br>Line two</p></main></body></html>"
 
@@ -620,6 +631,14 @@ def test_extract_markdown_ignores_locale_class_on_code_block_ancestors():
     md = extract_markdown(html)
 
     assert "```\nplain text\n```" in md
+
+
+def test_extract_markdown_ignores_language_classes_outside_the_main_container():
+    html = '<html><body><div class="highlight-python"><main><pre>plain text</pre></main></div></body></html>'
+
+    md = extract_markdown(html)
+
+    assert md == "```\nplain text\n```"
 
 
 def test_extract_markdown_prefers_real_image_url_over_lazy_loading_placeholder():

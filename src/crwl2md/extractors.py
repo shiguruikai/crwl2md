@@ -696,7 +696,12 @@ def extract_markdown(html: str, url: str = "") -> str:
         sub_symbol="<sub>",
         sup_symbol="<sup>",
     )
-    return _postprocess_markdown(converter.convert(str(target)))
+    # Convert the parsed tree directly instead of re-parsing `str(target)`. Detaching keeps code language detection,
+    # which looks at ancestors, inside the container, and smoothing merges the adjacent strings left by DOM edits.
+    if target.parent is not None:
+        target.extract()
+    target.smooth()
+    return _postprocess_markdown(converter.convert_soup(target))
 
 
 def _to_plain_text(inline_markdown: str) -> str:
