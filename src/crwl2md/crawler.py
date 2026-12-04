@@ -1184,11 +1184,28 @@ def _ensure_output_dir_writable(output_dir: Path, *, force: bool) -> None:
         )
 
 
-def _write_files(output_dir: Path, files: Mapping[str, str]) -> None:
-    for relpath, content in files.items():
-        dest = _resolve_output_path(output_dir, relpath)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(content, encoding="utf-8", newline="\n")
+def _write_file(output_dir: Path, relpath: str, content: str) -> None:
+    dest = _resolve_output_path(output_dir, relpath)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(content, encoding="utf-8", newline="\n")
+
+
+def _write_pages(output_dir: Path, pages: Sequence[CrawledPageDoc], failed: list[FailedPage]) -> list[CrawledPageDoc]:
+    # A page that cannot be written (for example, a path beyond the Windows MAX_PATH limit) is reported as failed
+    # instead of discarding every page fetched so far; when no page can be written, the cause is likely systemic.
+    written: list[CrawledPageDoc] = []
+    first_error: OSError | None = None
+    for page in pages:
+        try:
+            _write_file(output_dir, page.relpath, page.markdown)
+        except OSError as exc:
+            first_error = first_error or exc
+            failed.append(FailedPage(url=page.url, reason=f"Write failed: {exc}"))
+            continue
+        written.append(page)
+    if not written and first_error is not None:
+        raise first_error
+    return written
 
 
 async def crawl_site(
@@ -1368,12 +1385,14 @@ async def crawl_site(
             f"No pages were successfully crawled from {config.url}" + (f" ({reasons})" if reasons else "")
         )
 
+    written_pages = _write_pages(config.output_dir, pages, triaged.failed)
+
     seed_host = urlparse(seed_final_url).netloc
     root_title = f"{seed_host} Documentation" if seed_host else "Documentation Index"
-    toc_files = generate_toc_files(pages, nav_order=nav_order, root_title=root_title)
-
-    files = {page.relpath: page.markdown for page in pages} | toc_files
-    _write_files(config.output_dir, files)
+    toc_files = generate_toc_files(written_pages, nav_order=nav_order, root_title=root_title)
+    for relpath, content in toc_files.items():
+        _write_file(config.output_dir, relpath, content)
+    files = [page.relpath for page in written_pages] + list(toc_files)
 
     unfetched_count, hit_max_pages, hit_max_depth = await _analyze_unfetched_links(
         all_results, extracted, config, filter_chain
@@ -1382,7 +1401,7 @@ async def crawl_site(
     return CrawlSummary(
         seed_url=config.url,
         output_dir=config.output_dir,
-        page_count=len(pages),
+        page_count=len(written_pages),
         toc_count=len(toc_files),
         failed_pages=triaged.failed,
         skipped_urls=triaged.skipped,

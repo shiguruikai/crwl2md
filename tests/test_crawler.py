@@ -100,6 +100,38 @@ async def test_crawl_site_writes_markdown_and_toc(tmp_path: Path):
     assert toc_text.index("start.md") < toc_text.index("api.md")
 
 
+async def test_crawl_site_reports_pages_that_cannot_be_written_and_keeps_the_rest(tmp_path: Path):
+    fake_results = [
+        CrawlResult(url="https://example.com/docs/", html=_page("Docs"), success=True),
+        CrawlResult(url="https://example.com/docs/guide", html=_page("Guide"), success=True),
+        CrawlResult(url="https://example.com/docs/sdk/start", html=_page("Start"), success=True),
+    ]
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    # A file where the `sdk/` directory has to go makes writing `sdk/start.md` fail.
+    (out_dir / "sdk").write_text("not a directory", encoding="utf-8")
+    config = CrawlConfig(url="https://example.com/docs/", output_dir=out_dir, force=True)
+
+    summary = await crawl_site(config, crawler=_FakeCrawler(fake_results))
+
+    assert [(page.url, page.reason.startswith("Write failed: ")) for page in summary.failed_pages] == [
+        ("https://example.com/docs/sdk/start", True)
+    ]
+    assert summary.page_count == 2
+    assert summary.files == ["guide.md", "index.md", "overview.md"]
+    assert "sdk" not in (out_dir / "index.md").read_text(encoding="utf-8")
+
+
+async def test_crawl_site_raises_the_write_error_when_no_page_can_be_written(tmp_path: Path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    fake_results = [CrawlResult(url="https://example.com/docs/", html=_page("Docs"), success=True)]
+    config = CrawlConfig(url="https://example.com/docs/", output_dir=blocker / "out")
+
+    with pytest.raises(OSError):
+        await crawl_site(config, crawler=_FakeCrawler(fake_results))
+
+
 async def test_crawl_site_replaces_duplicate_site_wide_meta_descriptions_with_first_paragraph(tmp_path: Path):
     def page_with_shared_meta(title: str, paragraph: str) -> str:
         return (

@@ -279,7 +279,7 @@ output/
 
 - Common path prefixes shared across all crawled pages are stripped. Crawling `/docs/intro` and `/docs/commands/create` produces `intro.md` and `commands/create.md`. When a crawl spans multiple hosts, pages are grouped under per-host directories.
 - A URL that has descendant pages is saved as `overview.md` in its directory (for example, `/commands` becomes `commands/overview.md` when `/commands/create` also exists). `index.md` is reserved for generated tables of contents.
-- Percent-encoded URL segments are decoded into readable filenames, and characters invalid in filenames are replaced with `_`.
+- Percent-encoded URL segments are decoded into readable filenames, and characters invalid in filenames are replaced with `_`. Segments longer than 200 bytes in UTF-8 are shortened and given a hash suffix.
 - Colliding output paths receive `-2`, `-3`, ... suffixes. URLs differing only in query parameters receive a short query hash suffix.
 - Links to crawled pages are rewritten to relative `.md` paths; all other relative links and images are rewritten to absolute URLs.
 - Entries in `index.md` follow the link order from the seed page's sidebar navigation; pages absent from the sidebar are sorted by path.
@@ -315,7 +315,7 @@ timestamp: 2026-04-01T00:00:00Z
 ### Progress, Reporting, and Exit Codes
 
 - Per-page progress is printed to stderr during crawling (suppress with `--no-progress`). On completion, total page count, generated `index.md` count, and per-top-level-directory counts are printed to stdout.
-- Pages that fail to fetch (including HTTP 4xx/5xx responses) are not saved; their URLs and reasons are printed to stderr at the end of the run, along with any skipped out-of-scope URLs, seed redirect warnings, and unfetched in-scope link warnings.
+- Pages that fail to fetch (including HTTP 4xx/5xx responses) or to be written are not saved; their URLs and reasons are printed to stderr at the end of the run, along with any skipped out-of-scope URLs, seed redirect warnings, and unfetched in-scope link warnings.
 - Through the Python API, the same details are exposed on `CrawlSummary` (`failed_pages`, `skipped_urls`, `seed_redirected_to`, `unfetched_in_scope_links`, etc.).
 - CLI exit codes: `0` if at least one page is saved (even when some pages fail), `1` on fatal errors or when zero pages are saved, and `130` when interrupted with Ctrl+C.
 

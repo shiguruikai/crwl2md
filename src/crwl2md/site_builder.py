@@ -21,6 +21,9 @@ _FRONTMATTER_FIELD_SET = frozenset(FRONTMATTER_FIELDS)
 
 # Includes "/" because a percent-decoded segment ("a%2Fb") must stay a single path component.
 _UNSAFE_SEGMENT_RE = re.compile(r'[<>:"|?*\x00-\x1f\\/]')
+# Linux and macOS cap a file name at 255 UTF-8 bytes (Windows at 255 UTF-16 units); the margin leaves room for the
+# "-<query hash>", "-<n>", and ".md" suffixes added later.
+_MAX_SEGMENT_BYTES = 200
 # Windows forbids these device names as file or directory stems, even with extensions (e.g. "aux.v1.md").
 _WINDOWS_RESERVED_NAME_RE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", re.IGNORECASE)
 # Characters that are legal in file names but would end or alter a Markdown link destination.
@@ -78,6 +81,12 @@ def normalize_url_key(url: str) -> str:
 def _sanitize_segment(segment: str) -> str:
     # Trailing dots and spaces are dropped because Windows silently removes them; this also neutralizes "." and "..".
     cleaned = _UNSAFE_SEGMENT_RE.sub("_", segment).strip().rstrip(". ") or "page"
+    encoded = cleaned.encode("utf-8")
+    if len(encoded) > _MAX_SEGMENT_BYTES:
+        # The hash of the whole segment keeps long names that share a prefix apart.
+        digest = hashlib.sha1(segment.encode("utf-8")).hexdigest()[:8]
+        head = encoded[: _MAX_SEGMENT_BYTES - len(digest) - 1].decode("utf-8", "ignore").rstrip(". ")
+        cleaned = f"{head}-{digest}"
     stem, dot, rest = cleaned.partition(".")
     if _WINDOWS_RESERVED_NAME_RE.match(stem):
         return f"{stem}_{dot}{rest}"

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import posixpath
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -141,6 +143,24 @@ def test_compute_relative_paths_decodes_percent_encoded_segments():
         "https://example.com/docs/release%20notes/v1%2F2": "release notes/v1_2.md",
         "https://example.com/docs/%2e%2e/%2e%2e/escape": "page/page/escape.md",
     }
+
+
+def test_compute_relative_paths_shortens_segments_that_exceed_file_name_limits():
+    long_dir = quote("ガイド" * 30)
+    urls = [
+        f"https://example.com/docs/{long_dir}/{quote('あ' * 96)}",
+        f"https://example.com/docs/{long_dir}/{quote('あ' * 95 + 'い')}",
+        f"https://example.com/docs/{'a' * 300}?page=2",
+    ]
+
+    mapping = compute_relative_paths(urls, "https://example.com/docs/")
+
+    relpaths = list(mapping.values())
+    assert len(set(relpaths)) == 3
+    for relpath in relpaths:
+        assert all(len(part.encode("utf-8")) <= 255 for part in relpath.split("/"))
+    assert relpaths[0].startswith("ガイド")
+    assert posixpath.basename(relpaths[0]).startswith("あ" * 60)
 
 
 def test_compute_relative_paths_separates_pages_that_differ_only_by_query():

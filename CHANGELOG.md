@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix nested admonitions and admonitions inside blockquotes losing their bold label, and nested Starlight / Zenn `<aside>` callouts being dropped.
 - Keep collapsed content marked `hidden="until-found"` instead of dropping it as hidden UI.
 - Escape tag names written as text (such as `&lt;script&gt;`) in Markdown prose and `index.md` entries so that they are not rendered as raw HTML.
+- Fix `crawl` aborting without writing any file when a URL segment exceeds the file name length limit; long segments are now shortened with a hash suffix, and a page that still cannot be written is listed as failed instead.
 
 ## [0.2.0] - 2026-11-24
 
