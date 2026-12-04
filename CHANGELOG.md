@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix `crawl` following links to subdomains of the seed host (such as `v2.example.com` for `example.com`) when the scope covered the whole host or came from `--allow-all-paths` or a host-relative `--include`; subdomains now need a full-URL `--include` pattern.
+- Fix `crawl` stopping after the seed page, or discarding fetched pages as out of scope, when URLs contain non-ASCII characters, because Chromium reports them percent-encoded while links keep them raw; such pages could also be fetched twice and appear out of sidebar order in `index.md`.
+- Fix seed URLs with an explicit default port (such as `https://example.com:443/docs/`) treating every other page as out of scope.
+- Fix full-URL regular expressions in `--include` (such as `^https://api\.example\.org/`) never matching pages on the host they name.
 - Fix pages failing to convert when an image `srcset` starts with a comma, and image URLs being cut at commas inside `srcset` URLs (such as Cloudinary `w_100,h_100`).
 - Fix nested admonitions and admonitions inside blockquotes losing their bold label, and nested Starlight / Zenn `<aside>` callouts being dropped.
 - Keep collapsed content marked `hidden="until-found"` instead of dropping it as hidden UI.

@@ -5,10 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from crawl4ai import CrawlResult
 from crawl4ai.models import CrawlResultContainer
+from crawl4ai.utils import quick_extract_links
 from playwright.async_api import Error as PlaywrightError
 
 from crwl2md import (
@@ -47,6 +49,37 @@ class _FakeCrawler:
 
 def _page(title: str, body: str = "<p>Body.</p>") -> str:
     return f"<html><head><title>{title}</title></head><body><main><h1>{title}</h1>{body}</main></body></html>"
+
+
+class _ChromiumLikeCrawler:
+    """Runs the real BFS strategy over in-memory pages, reporting URLs the way Chromium does.
+
+    `redirected_url` (Chromium's `page.url`) is percent-encoded even when the requested URL or the page's hrefs
+    contain raw non-ASCII characters, and links come from Crawl4AI's own extractor.
+    """
+
+    def __init__(self, pages: dict[str, str]) -> None:
+        self._pages = {self._browser_url(url): html for url, html in pages.items()}
+        self.requested: list[str] = []
+
+    @staticmethod
+    def _browser_url(url: str) -> str:
+        return quote(url, safe=":/?=&%")
+
+    async def arun(self, url: str, config: Any = None) -> list[CrawlResult]:
+        return await config.deep_crawl_strategy._arun_batch(url, self, config)
+
+    async def arun_many(self, urls: list[str], config: Any = None) -> list[CrawlResult]:
+        results: list[CrawlResult] = []
+        for url in urls:
+            self.requested.append(url)
+            final_url = self._browser_url(url)
+            html = self._pages[final_url]
+            links = quick_extract_links(html, final_url)
+            results.append(
+                CrawlResult(url=url, redirected_url=final_url, html=html, success=True, status_code=200, links=links)
+            )
+        return results
 
 
 async def test_crawl_site_writes_markdown_and_toc(tmp_path: Path):
@@ -98,6 +131,33 @@ async def test_crawl_site_writes_markdown_and_toc(tmp_path: Path):
 
     toc_text = (out_dir / "index.md").read_text(encoding="utf-8")
     assert toc_text.index("start.md") < toc_text.index("api.md")
+
+
+async def test_crawl_site_handles_non_ascii_urls_that_chromium_reports_percent_encoded(tmp_path: Path):
+    def guide_page(title: str, body: str = "") -> str:
+        sidebar = (
+            '<aside><nav><a href="/ガイド/はじめに">はじめに</a><a href="/ガイド/設定">設定</a>'
+            '<a href="%E5%BF%9C%E7%94%A8">応用</a></nav></aside>'
+        )
+        return f"<html><body>{sidebar}<main><h1>{title}</h1><p>{title}の本文。</p>{body}</main></body></html>"
+
+    pages = {
+        "https://example.com/ガイド/はじめに": guide_page("はじめに"),
+        "https://example.com/ガイド/設定": guide_page("設定", '<p><a href="/ガイド/応用">応用へ</a></p>'),
+        "https://example.com/ガイド/応用": guide_page("応用"),
+    }
+    crawler = _ChromiumLikeCrawler(pages)
+    out_dir = tmp_path / "out"
+    config = CrawlConfig(url="https://example.com/ガイド/はじめに", output_dir=out_dir)
+
+    summary = await crawl_site(config, crawler=crawler)
+
+    assert summary.files == ["index.md", "はじめに.md", "応用.md", "設定.md"]
+    assert (summary.skipped_urls, summary.seed_redirected_to, summary.unfetched_in_scope_links) == ([], None, 0)
+    assert len(crawler.requested) == 3
+    toc_text = (out_dir / "index.md").read_text(encoding="utf-8")
+    assert toc_text.index("はじめに.md") < toc_text.index("設定.md") < toc_text.index("応用.md")
+    assert "[応用へ](応用.md)" in (out_dir / "設定.md").read_text(encoding="utf-8")
 
 
 async def test_crawl_site_reports_pages_that_cannot_be_written_and_keeps_the_rest(tmp_path: Path):
@@ -537,15 +597,56 @@ async def test_build_filter_chain_uses_include_patterns(tmp_path: Path):
         # A single-segment seed is scoped to itself rather than to the whole host.
         ("https://example.com/docs", "https://example.com/docs/guide", True),
         ("https://example.com/docs", "https://example.com/blog/post", False),
-        # Root-level seeds cover the whole host.
+        # Root-level seeds cover the whole host, but not its subdomains.
         ("https://example.com/", "https://example.com/blog/post", True),
         ("https://example.com/index.html", "https://example.com/blog/post", True),
+        ("https://example.com/", "https://v2.example.com/guide", False),
+        ("https://example.com/", "https://www.example.com/guide", False),
+        # Raw and percent-encoded spellings of a non-ASCII path, and a default port, name the same scope.
+        (
+            "https://example.com/ガイド/はじめに",
+            "https://example.com/%E3%82%AC%E3%82%A4%E3%83%89/%E8%A8%AD%E5%AE%9A",
+            True,
+        ),
+        ("https://example.com/%E3%82%AC%E3%82%A4%E3%83%89/x", "https://example.com/ガイド/設定", True),
+        ("https://example.com/ガイド/はじめに", "https://example.com/docs/x", False),
+        ("https://example.com:443/docs/", "https://example.com/docs/guide", True),
     ],
 )
 async def test_build_filter_chain_limits_crawl_to_seed_host_and_directory(
     tmp_path: Path, seed_url: str, url: str, expected: bool
 ):
     config = CrawlConfig(url=seed_url, output_dir=tmp_path / "out")
+
+    chain = build_filter_chain(config)
+
+    assert await chain.apply(url) is expected
+
+
+@pytest.mark.parametrize(
+    ("options", "url", "expected"),
+    [
+        ({"allow_all_paths": True}, "https://example.com/blog/post", True),
+        ({"allow_all_paths": True}, "https://v2.example.com/docs/a", False),
+        ({"include_patterns": ["/docs/**"]}, "https://v2.example.com/docs/a", False),
+        # A full-URL pattern admits the host it names, as a glob or as a regex.
+        ({"include_patterns": ["https://api.example.org/**"]}, "https://api.example.org/ref", True),
+        ({"include_patterns": [r"^https://api\.example\.org/"]}, "https://api.example.org/ref", True),
+        ({"include_patterns": [r"^https://api\.example\.org/"]}, "https://other.example.org/ref", False),
+        ({"include_patterns": ["https://*.example.com/docs/**"]}, "https://v2.example.com/docs/a", True),
+        # Host-relative patterns also apply to hosts that a full-URL glob adds.
+        ({"include_patterns": ["https://api.example.org/v1/**", "/v2/**"]}, "https://api.example.org/v2/x", True),
+        # Patterns match a non-ASCII path in either spelling.
+        ({"include_patterns": ["/ガイド/**"]}, "https://example.com/%E3%82%AC%E3%82%A4%E3%83%89/a", True),
+        ({"include_patterns": ["/%E3%82%AC%E3%82%A4%E3%83%89/**"]}, "https://example.com/ガイド/a", True),
+        ({"exclude_patterns": ["/docs/旧版/**"]}, "https://example.com/docs/%E6%97%A7%E7%89%88/a", False),
+        ({"exclude_patterns": ["/docs/旧版/**"]}, "https://example.com/docs/a", True),
+    ],
+)
+async def test_build_filter_chain_applies_scope_options(
+    tmp_path: Path, options: dict[str, Any], url: str, expected: bool
+):
+    config = CrawlConfig(url="https://example.com/docs/", output_dir=tmp_path / "out", **options)
 
     chain = build_filter_chain(config)
 
@@ -841,6 +942,8 @@ async def test_crawl_site_invokes_on_progress_fallback_when_crawler_bypasses_str
         ([], False),
         (["https://example.com/api/**"], False),
         (["https://api.example.com/v1/**"], True),
+        ([r"^https://api\.example\.com/"], True),
+        (["https://*.example.com/**"], True),
     ],
 )
 async def test_crawl_site_enables_external_links_only_when_include_adds_another_host(

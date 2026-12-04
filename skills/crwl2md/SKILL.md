@@ -33,7 +33,7 @@ crwl2md crawl --help
 Key behaviors not obvious from `--help`:
 
 - **Page limit**: `--max-pages` defaults to `100`. Raise it for larger sites or narrow the scope.
-- **Scope patterns (`--include` / `--exclude`)**: Quote patterns for the shell. Globs use `*` (single segment) and `**` (multi-segment); regex requires a leading `^` or trailing `$`; plain strings without `*`, `?`, `^`, `$` match substrings.
+- **Scope patterns (`--include` / `--exclude`)**: Quote patterns for the shell. Globs use `*` (single segment) and `**` (multi-segment); regex requires a leading `^` or trailing `$`; plain strings without `*`, `?`, `^`, `$` match substrings. Subdomains count as other hosts; a full-URL pattern (for example, `https://*.example.com/**`) is needed to crawl them.
 - **Auth**: `--header` is sent on all browser requests, including third-party assets. Prefer `--storage-state` or `--user-data-dir` for authentication.
 
 ```bash

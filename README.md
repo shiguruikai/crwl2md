@@ -218,7 +218,7 @@ Additional public APIs are also exported:
 
 ## Crawl Scope
 
-By default, `crawl` follows only links on the same host within the scope below. Non-HTML assets (images, CSS, JavaScript, PDFs, archives, etc.) are skipped automatically. The active scope is printed to stderr as `Crawl scope: ...` when crawling starts.
+By default, `crawl` follows only links on the same host within the scope below. Subdomains such as `v2.example.com` count as other hosts. Non-HTML assets (images, CSS, JavaScript, PDFs, archives, etc.) are skipped automatically. The active scope is printed to stderr as `Crawl scope: ...` when crawling starts.
 
 | Seed URL | Default scope |
 | --- | --- |
@@ -229,7 +229,7 @@ By default, `crawl` follows only links on the same host within the scope below. 
 
 You can customize the scope with:
 
-- `--include`: Replaces the default scope with URLs matching the given pattern(s). Specifying a full URL pattern for another host also allows crawling that host.
+- `--include`: Replaces the default scope with URLs matching the given pattern(s). Specifying a full URL pattern (glob or regex) for another host also allows crawling that host, and a wildcard host such as `https://*.example.com/**` allows every host it matches.
 - `--exclude`: Skips URLs matching the given pattern(s).
 - `--allow-all-paths`: Crawls any path on the seed host.
 
@@ -247,7 +247,7 @@ Pages that end up outside the scope after a redirect are not saved and are liste
 | Substring (no `*` or `?`) | `changelog` | Any URL containing `changelog` |
 | Regular expression (starts with `^` or ends with `$`) | `^https://example\.com/v\d+/` | URLs matching the regex |
 
-In globs, `*` matches within a single path segment and `**` crosses multiple segments. A trailing `/**` also matches the directory itself, and an intermediate `/**/` matches zero or more directories.
+In globs, `*` matches within a single path segment and `**` crosses multiple segments. A trailing `/**` also matches the directory itself, and an intermediate `/**/` matches zero or more directories. Non-ASCII paths can be written as is (`/ガイド/**`) or percent-encoded.
 
 You can exclude legacy versions or other language directories with `--exclude`:
 

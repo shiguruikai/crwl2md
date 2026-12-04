@@ -15,7 +15,7 @@ from functools import cache
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse, urlsplit
 
 from bs4.dammit import UnicodeDammit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -35,6 +35,7 @@ from crwl2md.site_builder import (
     CrawledPageDoc,
     FrontmatterField,
     build_link_lookup,
+    canonicalize_url,
     compute_relative_paths,
     format_frontmatter,
     generate_toc_files,
@@ -688,6 +689,10 @@ def _glob_to_regex(pattern: str, *, leading_star_any: bool = False) -> str:
     return "".join(parts)
 
 
+def _is_regex_pattern(pattern: str) -> bool:
+    return pattern.startswith("^") or pattern.endswith("$")
+
+
 def compile_url_pattern(pattern: str | re.Pattern[str]) -> re.Pattern[str]:
     """Compile a URL pattern into a `re.Pattern`.
 
@@ -700,9 +705,8 @@ def compile_url_pattern(pattern: str | re.Pattern[str]) -> re.Pattern[str]:
     if isinstance(pattern, re.Pattern):
         return pattern
 
-    # Pre-compile globs here because Crawl4AI's URLPatternFilter runs fnmatch.translate on `**` strings.
     raw = pattern.strip()
-    if raw.startswith("^") or raw.endswith("$"):
+    if _is_regex_pattern(raw):
         return re.compile(raw)
     if not ("*" in raw or "?" in raw or "://" in raw or raw.startswith("/")):
         return re.compile(re.escape(raw))
@@ -758,50 +762,116 @@ def describe_crawl_scope(config: CrawlConfig) -> str:
     return scope
 
 
-def _allowed_domains(config: CrawlConfig) -> list[str]:
-    # Crawl4AI's DomainFilter compares port-less hostnames, so passing netloc would reject every "host:port" URL.
-    parsed = urlparse(config.url)
-    allowed_domains: list[str] = [parsed.hostname] if parsed.hostname else []
-    for pat in config.include_patterns:
-        if "://" in pat:
-            pat_host = urlparse(pat.replace("*", "x")).hostname
-            if pat_host and "*" not in pat.split("://", 1)[1].split("/", 1)[0] and pat_host not in allowed_domains:
-                allowed_domains.append(pat_host)
-    return allowed_domains
+def _literal_glob_host(pattern: str) -> str | None:
+    """Return the host named by a full-URL glob, or None for a regex or a host containing wildcards."""
+    if _is_regex_pattern(pattern):
+        return None
+    authority = pattern.split("://", 1)[1].split("/", 1)[0]
+    if not authority or "*" in authority or "?" in authority:
+        return None
+    return urlsplit(canonicalize_url(f"//{authority}/")).hostname
+
+
+def _matches_any(patterns: Iterable[re.Pattern[str]], urls: Sequence[str]) -> bool:
+    return any(pattern.search(url) for pattern in patterns for url in urls)
+
+
+@dataclass(frozen=True)
+class _CrawlScope:
+    """The set of URLs a crawl may visit, matched against canonical URLs (see `canonicalize_url`).
+
+    A URL is in scope when it is an HTML page on an allowed host, within the seed directory (or matching an
+    `--include` pattern instead), and not matching any `--exclude` pattern. Allowed hosts are the seed host, compared
+    exactly so that subdomains stay out, and the hosts that full-URL `--include` patterns name; a full-URL pattern
+    whose host cannot be read off (a regex or a wildcard host) admits every host it matches.
+    """
+
+    hosts: frozenset[str]
+    path_scope: re.Pattern[str] | None
+    includes: tuple[re.Pattern[str], ...]
+    host_matching_includes: tuple[re.Pattern[str], ...]
+    excludes: tuple[re.Pattern[str], ...]
+
+    @classmethod
+    def from_config(cls, config: CrawlConfig) -> _CrawlScope:
+        seed_url = canonicalize_url(config.url)
+        hosts = {urlsplit(seed_url).hostname or ""}
+        includes: list[re.Pattern[str]] = []
+        host_matching_includes: list[re.Pattern[str]] = []
+        for raw in config.include_patterns:
+            compiled = compile_url_pattern(raw)
+            includes.append(compiled)
+            if "://" in raw:
+                if (host := _literal_glob_host(raw.strip())) is not None:
+                    hosts.add(host)
+                else:
+                    host_matching_includes.append(compiled)
+        restrict_to_seed_dir = not config.allow_all_paths and not config.include_patterns
+        return cls(
+            hosts=frozenset(hosts),
+            path_scope=_build_path_scope_regex(seed_url) if restrict_to_seed_dir else None,
+            includes=tuple(includes),
+            host_matching_includes=tuple(host_matching_includes),
+            excludes=tuple(compile_url_pattern(pat) for pat in config.exclude_patterns),
+        )
+
+    @property
+    def spans_hosts(self) -> bool:
+        """Whether URLs on hosts other than the seed's can be in scope."""
+        return len(self.hosts) > 1 or bool(self.host_matching_includes)
+
+    def contains(self, url: str) -> bool:
+        canonical = canonicalize_url(url)
+        parsed = urlsplit(canonical)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or _NON_HTML_ASSET_RE.search(canonical):
+            return False
+        # User patterns may spell a non-ASCII path either decoded (`/ガイド/**`) or percent-encoded.
+        spellings = (canonical, unquote(canonical)) if "%" in canonical else (canonical,)
+        if parsed.hostname not in self.hosts and not _matches_any(self.host_matching_includes, spellings):
+            return False
+        if self.path_scope is not None and self.path_scope.search(canonical) is None:
+            return False
+        if self.includes and not _matches_any(self.includes, spellings):
+            return False
+        return not _matches_any(self.excludes, spellings)
+
+
+@cache
+def _crawl_scope_filter_cls() -> Any:
+    from crawl4ai import URLFilter
+
+    class _CrawlScopeFilter(URLFilter):
+        """Crawl4AI filter for `_CrawlScope`, used in place of `DomainFilter`, which also admits subdomains."""
+
+        def __init__(self, scope: _CrawlScope) -> None:
+            super().__init__()
+            self.scope = scope
+
+        def apply(self, url: str) -> bool:
+            passed = self.scope.contains(url)
+            self._update_stats(passed)
+            return passed
+
+    return _CrawlScopeFilter
 
 
 def build_filter_chain(config: CrawlConfig) -> FilterChain:
-    """Build a Crawl4AI `FilterChain` enforcing domain, asset, and path-scope rules."""
-    from crawl4ai import DomainFilter, FilterChain, URLPatternFilter
+    """Build a Crawl4AI `FilterChain` that admits only URLs within the crawl scope of `config`."""
+    from crawl4ai import FilterChain
 
-    filters: list[Any] = []
-
-    allowed_domains = _allowed_domains(config)
-    if allowed_domains:
-        filters.append(DomainFilter(allowed_domains=allowed_domains))
-
-    filters.append(URLPatternFilter(patterns=[_NON_HTML_ASSET_RE], reverse=True))
-
-    if not config.allow_all_paths and not config.include_patterns:
-        scope_pattern = _build_path_scope_regex(config.url)
-        if scope_pattern is not None:
-            filters.append(URLPatternFilter(patterns=[scope_pattern]))
-
-    if config.include_patterns:
-        compiled_includes: list[str | re.Pattern[str]] = [compile_url_pattern(pat) for pat in config.include_patterns]
-        filters.append(URLPatternFilter(patterns=compiled_includes))
-
-    if config.exclude_patterns:
-        compiled_excludes: list[str | re.Pattern[str]] = [compile_url_pattern(pat) for pat in config.exclude_patterns]
-        filters.append(URLPatternFilter(patterns=compiled_excludes, reverse=True))
-
-    return FilterChain(filters)
+    return FilterChain([_crawl_scope_filter_cls()(_CrawlScope.from_config(config))])
 
 
 @cache
 def _link_following_bfs_strategy_cls() -> Any:
     from crawl4ai.deep_crawling import BFSDeepCrawlStrategy
     from crawl4ai.utils import normalize_url_for_deep_crawl
+
+    def link_key(url: str, base_url: str) -> str | None:
+        # Crawl4AI's link normalization (no fragment or tracking parameters) in canonical percent-encoding,
+        # because Chromium reports `page.url` percent-encoded while hrefs often keep non-ASCII characters.
+        normalized = normalize_url_for_deep_crawl(url, base_url)
+        return canonicalize_url(normalized) if normalized else None
 
     class _LinkFollowingBFSStrategy(BFSDeepCrawlStrategy):
         """BFS strategy fixing Crawl4AI 0.9.6 traversal quirks and streaming per-page completion callbacks."""
@@ -850,7 +920,7 @@ def _link_following_bfs_strategy_cls() -> Any:
                 href = link.get("href") if isinstance(link, Mapping) else None
                 if not isinstance(href, str):
                     continue
-                base_url = normalize_url_for_deep_crawl(href, source_url)
+                base_url = link_key(href, source_url)
                 if not base_url or base_url in visited or base_url in queued_urls or base_url in seen_in_page:
                     continue
                 if not await self.can_process_url(base_url, next_depth):
@@ -876,6 +946,7 @@ def _link_following_bfs_strategy_cls() -> Any:
             config: Any,
         ) -> list[CrawlResult]:
             self._cancel_event = asyncio.Event()
+            start_url = canonicalize_url(start_url)
             visited: set[str] = set()
             current_level: list[tuple[str, str | None]] = [(start_url, None)]
             depths: dict[str, int] = {start_url: 0}
@@ -895,8 +966,8 @@ def _link_following_bfs_strategy_cls() -> Any:
                 parents = dict(reversed(current_level))
                 for u in urls:
                     visited.add(u)
-                    if normalized := normalize_url_for_deep_crawl(u, u):
-                        visited.add(normalized)
+                    if key := link_key(u, u):
+                        visited.add(key)
 
                 # Stream results within each BFS level so progress is reported as soon as each page finishes.
                 level_config = config.clone(deep_crawl_strategy=None, stream=True)
@@ -942,10 +1013,10 @@ def _link_following_bfs_strategy_cls() -> Any:
             result.metadata["depth"] = depth
             result.metadata["parent_url"] = parents.get(url)
 
-            final_url = _final_url(result)
+            final_url = canonicalize_url(_final_url(result))
             visited.add(final_url)
-            if normalized := normalize_url_for_deep_crawl(final_url, url):
-                visited.add(normalized)
+            if key := link_key(final_url, final_url):
+                visited.add(key)
 
             status_code = _effective_status_code(result)
             is_ok = result.success and (status_code is None or status_code < 400)
@@ -1222,7 +1293,7 @@ async def crawl_site(
     _ensure_output_dir_writable(config.output_dir, force=config.force)
 
     filter_chain = build_filter_chain(config)
-    include_external = len(_allowed_domains(config)) > 1
+    include_external = _CrawlScope.from_config(config).spans_hosts
     strategy_cls = _link_following_bfs_strategy_cls()
     effective_max_depth = config.max_depth if config.max_depth is not None else sys.maxsize
     progress_reported = False
