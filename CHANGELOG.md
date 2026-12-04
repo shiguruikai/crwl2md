@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fix pages failing to convert when an image `srcset` starts with a comma, and image URLs being cut at commas inside `srcset` URLs (such as Cloudinary `w_100,h_100`).
+
 ## [0.2.0] - 2026-11-24
 
 ### Changed

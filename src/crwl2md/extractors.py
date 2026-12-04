@@ -161,6 +161,7 @@ _UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
 _TASK_CHECKBOX_GAP_RE = re.compile(r"^(\[[ x]\])[ \t]+")
 # Blank lines before the first code line of a <pre>; the first line's own indentation is kept.
 _PRE_LEADING_BLANK_RE = re.compile(r"^[ \n]*\n")
+_SRCSET_FIRST_URL_RE = re.compile(r"[\s,]*([^\s,]\S*)")
 _HEADING_TAGS: tuple[str, ...] = ("h1", "h2", "h3", "h4", "h5", "h6")
 _CODE_LINE_WRAPPER_TAGS = frozenset({"div", "p", "li"})
 _ACTIVE_NAV_CLASS_RE = re.compile(r"(?:^|[\s_-])(?:active|current)(?:$|[\s_-])", re.IGNORECASE)
@@ -434,9 +435,16 @@ def _normalize_math(container: Tag, soup: BeautifulSoup) -> None:
             el.replace_with(marker)
 
 
+def _first_srcset_url(srcset: str) -> str:
+    # Per the HTML srcset grammar, a URL runs up to whitespace, so commas inside it (Cloudinary `w_100,h_100`)
+    # do not split candidates; leading separators and commas trailing a descriptor-less URL are skipped.
+    match = _SRCSET_FIRST_URL_RE.match(srcset)
+    return match.group(1).rstrip(",") if match else ""
+
+
 def _pick_image_src(el: Tag) -> str:
     srcset = el.get("srcset") or el.get("data-srcset")
-    first_srcset_url = srcset.split(",")[0].split()[0] if isinstance(srcset, str) and srcset.strip() else None
+    first_srcset_url = _first_srcset_url(srcset) if isinstance(srcset, str) else None
     candidates = [
         value.strip()
         for value in (el.get("src"), el.get("data-src"), el.get("data-lazy-src"), first_srcset_url)

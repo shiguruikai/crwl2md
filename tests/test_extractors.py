@@ -270,6 +270,23 @@ def test_extract_markdown_preserves_images_as_html_img_tags():
     assert '| <img src="https://docs.example.com/img/cell.png" alt="Cell preview"> |' in md
 
 
+def test_extract_markdown_takes_the_first_srcset_url_per_the_srcset_grammar():
+    html = """
+    <html><body><main>
+      <h1>Images</h1>
+      <p><img srcset="https://res.cloudinary.com/demo/w_100,h_100/a.jpg 1x, https://res.cloudinary.com/demo/w_200,h_200/a.jpg 2x" alt="Cloudinary"></p>
+      <p><img srcset=", leading.png 2x" alt="Leading comma"></p>
+      <p><img src="kept.png" srcset=" , " alt="Empty srcset"></p>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html, url="https://docs.example.com/guide/")
+
+    assert '<img src="https://res.cloudinary.com/demo/w_100,h_100/a.jpg" alt="Cloudinary">' in md
+    assert '<img src="https://docs.example.com/guide/leading.png" alt="Leading comma">' in md
+    assert '<img src="https://docs.example.com/guide/kept.png" alt="Empty srcset">' in md
+
+
 def test_extract_markdown_handles_mdn_patterns():
     html = """
     <html><body>
