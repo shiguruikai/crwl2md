@@ -129,7 +129,7 @@ class OutputPath(NamedTuple):
     """Output location of a crawled page."""
 
     relpath: str
-    # True when the page stands for its directory (a URL with descendant pages or an `index` page).
+    # True when the page stands for its directory (a URL with descendant pages or an `index` page, without a query).
     is_dir_overview: bool
 
 
@@ -175,6 +175,7 @@ def compute_relative_paths(urls: Sequence[str], seed_url: str) -> dict[str, Outp
         common_prefix = [col[0] for col in takewhile(lambda col: len(set(col)) == 1, zip(*parent_lists, strict=False))]
 
     planned: list[tuple[str, list[str], str, bool]] = []
+    dir_spellings: dict[str, str] = {}
     for key in unique_keys:
         parsed = parsed_by_key[key]
         rel_segs = list(segs_by_key[key][len(common_prefix) :] if not multi_host else segs_by_key[key])
@@ -196,17 +197,18 @@ def compute_relative_paths(urls: Sequence[str], seed_url: str) -> dict[str, Outp
         if parsed.query:
             query_hash = hashlib.sha1(parsed.query.encode("utf-8")).hexdigest()[:6]
             leaf = f"{leaf}-{query_hash}"
+            # A query variant such as `api/?version=1` is one view of a page, not the page for its directory.
+            is_dir_overview = False
 
-        planned.append((key, dir_parts, leaf, is_dir_overview))
+        # Directory spellings are settled in input order, before the sort below reorders the pages.
+        planned.append((key, _reuse_dir_spelling(dir_parts, dir_spellings), leaf, is_dir_overview))
 
     used_paths: set[str] = set()
-    dir_spellings: dict[str, str] = {}
     path_by_key: dict[str, OutputPath] = {}
 
     # Directory overviews claim `overview.md` before a page that is merely named "overview" (stable sort).
     for key, dir_parts, leaf, is_dir_overview in sorted(planned, key=lambda plan: not plan[3]):
-        resolved_dir = _reuse_dir_spelling(dir_parts, dir_spellings)
-        relpath = "/".join([*resolved_dir, f"{leaf}.md"])
+        relpath = "/".join([*dir_parts, f"{leaf}.md"])
         path_by_key[key] = OutputPath(_allocate_unique_path(relpath, used_paths), is_dir_overview)
 
     return {orig_url: path_by_key[key] for key in unique_keys for orig_url in key_to_originals[key]}

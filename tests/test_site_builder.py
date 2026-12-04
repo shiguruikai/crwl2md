@@ -121,6 +121,22 @@ def test_compute_relative_paths_merges_directories_that_differ_only_by_case():
     }
 
 
+def test_compute_relative_paths_keeps_the_first_directory_spelling_even_when_its_overview_comes_later():
+    urls = [
+        "https://example.com/docs/API/foo",
+        "https://example.com/docs/api/",
+        "https://example.com/docs/api/bar",
+    ]
+
+    mapping = _relpaths(compute_relative_paths(urls, "https://example.com/docs/"))
+
+    assert mapping == {
+        "https://example.com/docs/API/foo": "API/foo.md",
+        "https://example.com/docs/api/": "API/overview.md",
+        "https://example.com/docs/api/bar": "API/bar.md",
+    }
+
+
 def test_compute_relative_paths_namespaces_multiple_hosts():
     urls = [
         "https://docs.example.com/sdk/start",
@@ -230,6 +246,22 @@ def test_compute_relative_paths_separates_pages_that_differ_only_by_query():
     relpaths = list(mapping.values())
     assert len(set(relpaths)) == 2
     assert all(re.fullmatch(r"list-[0-9a-f]{6}\.md", relpath) for relpath in relpaths)
+
+
+def test_compute_relative_paths_does_not_let_a_query_variant_stand_for_its_directory():
+    urls = [
+        "https://example.com/docs/intro",
+        "https://example.com/docs/api/?version=1",
+        "https://example.com/docs/api/",
+        "https://example.com/docs/api/auth",
+    ]
+
+    paths = compute_relative_paths(urls, "https://example.com/docs/")
+
+    assert paths["https://example.com/docs/api/"] == OutputPath("api/overview.md", is_dir_overview=True)
+    variant = paths["https://example.com/docs/api/?version=1"]
+    assert re.fullmatch(r"api/overview-[0-9a-f]{6}\.md", variant.relpath)
+    assert variant.is_dir_overview is False
 
 
 def test_rewrite_markdown_links_resolves_internal_external_images_and_code_blocks():
