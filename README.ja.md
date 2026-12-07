@@ -6,7 +6,7 @@
 
 ## 主な特徴
 
-- **本文抽出**：Docusaurus、MkDocs Material、VitePress、MDN、Qiita、Zenn 等の本文領域を抽出し、ナビゲーション・パンくず・編集リンク等を除去
+- **本文抽出**：Docusaurus、MkDocs Material、VitePress、MDN、Qiita、Zenn、note 等の本文領域を抽出し、ナビゲーション・パンくず・編集リンク等を除去
 - **技術文書向け変換**：コードブロックの言語タグ、Admonition、ARIA タブパネル、テーブル、定義リストを保持
 - **リンク書き換えと階層目次**：取得済みページ間を相対 `.md` リンクへ変換し、サイドバー順に `index.md` を生成
 - **動的・認証サイト対応**：Playwright（Chromium）による描画待機、遅延読み込みスクロール、Shadow DOM 展開、Cookie／プロファイル認証、ステルスモードに対応

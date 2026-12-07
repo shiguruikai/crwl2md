@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Extract the title and body of note articles, dropping the header image, author bar, paywall, hashtags, and recommendations, and turn embedded note articles, link cards, and videos into links.
+
 ### Changed
 
 - Unwrap images that link to their own URL without a link title (such as lightbox links), keeping only the image.

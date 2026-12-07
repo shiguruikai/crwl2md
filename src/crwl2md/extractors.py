@@ -37,6 +37,8 @@ class MainContainerRule(NamedTuple):
 # - .it-MdContent: Qiita article Markdown body (excludes action bars, hidden modals, and signup CTAs).
 # - .znc: Zenn article Markdown body outside `#discuss` (excludes floating actions, metadata chrome, and comments);
 #   Zenn scraps have one per post and fall through so that no post is dropped.
+# - .note-common-styles__textnote-body: note article body (excludes the header image, author bar, paywall, hashtags,
+#   and recommendations); a page with several falls through so that none is dropped.
 # - main: Standard HTML5 main landmark (MDN <main id="content">, generic docs).
 # - [role="main"]: ARIA main landmark (MkDocs default theme <div role="main">, Sphinx themes).
 # - article: Fallback for blog/article pages without a main landmark when one top-level <article> exists.
@@ -47,6 +49,7 @@ MAIN_CONTAINER_RULES: tuple[MainContainerRule, ...] = (
     MainContainerRule(".vp-doc"),
     MainContainerRule(".it-MdContent"),
     MainContainerRule(".znc:not(#discuss .znc)", unique=True),
+    MainContainerRule(".note-common-styles__textnote-body", unique=True),
     MainContainerRule("main"),
     MainContainerRule('[role="main"]'),
     MainContainerRule("article:not(article article)", unique=True),
@@ -622,6 +625,60 @@ def _normalize_embeds(container: Tag, soup: BeautifulSoup) -> None:
                 link = soup.new_tag("a", href=decoded)
                 link.string = decoded
                 iframe.replace_with(link)
+
+    # note wraps embeds in `figure[embedded-service]`. Link cards hold a titled anchor; note article cards, YouTube,
+    # and other iframes stay empty until they scroll into view, so they fall back to the embedded URL. Embeds that
+    # rendered their own text (such as tweet blockquotes) are kept as they are.
+    for figure in list(container.select("figure[embedded-service]")):
+        caption = figure.find("figcaption")
+        card_link = figure.select_one(".external-article-widget a[href]")
+        if card_link is not None:
+            url = str(card_link.get("href") or "").strip()
+            title_el = card_link.select_one(".external-article-widget-title")
+            label = re.sub(r"\s+", " ", title_el.get_text()).strip() if title_el is not None else ""
+        elif _shows_text_or_image([child for child in figure.children if child is not caption]):
+            continue
+        else:
+            url = _note_embed_url(figure)
+            label = ""
+        if not url.startswith(("http://", "https://")):
+            continue
+
+        paragraph = soup.new_tag("p")
+        link = soup.new_tag("a", href=url)
+        link.string = label or url
+        paragraph.append(link)
+        figure.clear()
+        figure.append(paragraph)
+        if caption is not None:
+            figure.append(caption)
+
+
+def _shows_text_or_image(nodes: list[PageElement]) -> bool:
+    for node in nodes:
+        if isinstance(node, Tag):
+            if node.name == "img" or node.find("img") is not None or not _is_blank(node.get_text()):
+                return True
+        elif isinstance(node, NavigableString) and not isinstance(node, Comment) and not _is_blank(str(node)):
+            return True
+    return False
+
+
+def _note_embed_url(figure: Tag) -> str:
+    candidates: list[object] = [figure.get("data-src")]
+    if (anchor := figure.find("a", href=True)) is not None:
+        candidates.append(anchor.get("href"))
+    if (iframe := figure.find("iframe")) is not None:
+        candidates.extend((iframe.get("src"), iframe.get("data-src")))
+    # note writes the string "null" into `data-src` when the embed has no source URL.
+    return next(
+        (
+            url
+            for value in candidates
+            if isinstance(value, str) and (url := value.strip()).startswith(("http://", "https://"))
+        ),
+        "",
+    )
 
 
 def _normalize_math(container: Tag, soup: BeautifulSoup) -> None:

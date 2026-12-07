@@ -1290,6 +1290,121 @@ def test_extract_markdown_handles_zenn_article_structure_messages_and_embeds():
     assert "👩‍💻" not in md
 
 
+def test_extract_markdown_handles_note_article_structure_and_embeds():
+    html = """
+    <html><head><meta name="description" content="note の記事の説明"></head><body>
+      <main id="main-content">
+        <div>
+          <article id="note-article">
+            <div class="mb-8">
+              <figure class="relative">
+                <a href="https://assets.st-note.com/eyecatch.png" data-lightbox=""><img src="https://assets.st-note.com/eyecatch.png" alt="見出し画像"></a>
+              </figure>
+              <div class="mx-4">
+                <div class="mb-5"><h1>noteの記事タイトル</h1></div>
+                <div class="flex"><a href="https://note.com/creator">著者名</a><div>2026年1月2日 03:04</div></div>
+              </div>
+              <div class="relative">
+                <div data-name="body" id="note-body" class="note-common-styles__textnote-body">
+                  <p name="p1" id="p1">最初の段落です。</p>
+                  <div role="presentation" data-table-of-contents=""><nav aria-label="目次"><details><summary>目次</summary><ol><li><a href="#h1">見出し</a></li></ol></details></nav></div>
+                  <h2 name="h1" id="h1">見出し</h2>
+                  <p name="p2" id="p2"><br></p>
+                  <p name="p3" id="p3">`**` で太字にします。<br></p>
+                  <figure name="f1" id="f1"><a href="https://assets.st-note.com/img/1.png?width=1200" data-lightbox=""><img src="https://assets.st-note.com/img/1.png?width=1200" alt="図1"></a><figcaption>図の説明</figcaption></figure>
+                  <ul name="u1" id="u1"><li><p name="l1" id="l1">親</p><ul name="u2" id="u2"><li><p name="l2" id="l2">子</p></li></ul></li></ul>
+                  <figure name="e1" id="e1" embedded-service="note" data-src="https://note.com/creator/n/n0123456789ab">
+                    <div data-name="embedContainer"><div><iframe class="note-embed" data-src="https://note.com/embed/notes/n0123456789ab"></iframe><a href="https://note.com/creator/n/n0123456789ab"></a></div></div>
+                  </figure>
+                  <figure name="e2" id="e2" embedded-service="external-article" data-src="null">
+                    <div data-name="embedContainer"><div><span><div class="external-article-widget">
+                      <a href="https://example.com/card"><strong class="external-article-widget-title">カードのタイトル</strong><em class="external-article-widget-description">カードの説明文</em><em class="external-article-widget-url">example.com</em></a>
+                      <a class="external-article-widget-image" href="https://example.com/card"></a>
+                    </div></span></div></div>
+                  </figure>
+                  <figure name="e3" id="e3" embedded-service="youtube" data-src="https://www.youtube.com/watch?v=abc">
+                    <div data-name="embedContainer"><iframe src="https://www.youtube.com/embed/abc"></iframe></div>
+                    <figcaption>動画の説明</figcaption>
+                  </figure>
+                  <figure name="e4" id="e4" embedded-service="twitter" data-src="https://twitter.com/note/status/1">
+                    <div data-name="embedContainer"><div><span><blockquote><p>ポストの本文</p>— note <a href="https://twitter.com/note/status/1">January 1, 2026</a></blockquote></span></div></div>
+                  </figure>
+                </div>
+              </div>
+            </div>
+            <div id="note-paywall" class="note-paywall"><p>ここから先は有料部分です</p></div>
+            <div><section><h2>この記事が参加している募集</h2><ul><li><a href="https://note.com/contest/x"># 募集</a></li></ul></section></div>
+            <div><ul><li><a href="https://note.com/hashtag/tag"># タグ</a></li></ul></div>
+            <footer><p>著者のプロフィール</p></footer>
+          </article>
+          <div><section><h2>ピックアップされています</h2></section><div><h2>あなたへのおすすめ</h2></div></div>
+        </div>
+      </main>
+    </body></html>
+    """
+
+    md = extract_markdown(html, url="https://note.com/creator/n/nabcdef012345")
+    meta = extract_page_metadata(html, md)
+
+    assert md.startswith("# noteの記事タイトル\n\n最初の段落です。\n\n## 見出し\n\n`**` で太字にします。\n\n")
+    assert meta.title == "noteの記事タイトル"
+    assert meta.description == "note の記事の説明"
+    assert '<img src="https://assets.st-note.com/img/1.png?width=1200" alt="図1">\n\n図の説明' in md
+    assert "- 親\n  - 子" in md
+    assert "[https://note.com/creator/n/n0123456789ab](https://note.com/creator/n/n0123456789ab)" in md
+    assert "[カードのタイトル](https://example.com/card)" in md
+    assert "[https://www.youtube.com/watch?v=abc](https://www.youtube.com/watch?v=abc)\n\n動画の説明" in md
+    assert "> ポストの本文" in md
+    for chrome in (
+        "見出し画像",
+        "著者名",
+        "目次",
+        "カードの説明文",
+        "有料部分",
+        "募集",
+        "タグ",
+        "プロフィール",
+        "おすすめ",
+    ):
+        assert chrome not in md
+    assert "\\\n\n" not in md
+    assert not md.endswith("\\")
+
+
+def test_extract_markdown_finds_note_embed_urls_without_data_src():
+    html = """
+    <html><body><main><div class="note-common-styles__textnote-body">
+      <figure embedded-service="note" data-src="null">
+        <div><iframe data-src="https://note.com/embed/notes/n1"></iframe><a href="https://note.com/creator/n/n1"></a></div>
+      </figure>
+      <figure embedded-service="oembed" data-src="null"><div><iframe src="https://player.example.com/v/1"></iframe></div></figure>
+      <figure embedded-service="unknown" data-src="javascript:void(0)"><div></div></figure>
+      <figure embedded-service="text">Embed that rendered its own text</figure>
+    </div></main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == (
+        "[https://note.com/creator/n/n1](https://note.com/creator/n/n1)\n\n"
+        "[https://player.example.com/v/1](https://player.example.com/v/1)\n\n"
+        "Embed that rendered its own text"
+    )
+
+
+def test_extract_markdown_falls_back_to_main_when_a_page_has_several_note_bodies():
+    html = """
+    <html><body><main>
+      <div class="note-common-styles__textnote-body"><p>First post.</p></div>
+      <div class="note-common-styles__textnote-body"><p>Second post.</p></div>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == "First post.\n\nSecond post."
+
+
 def test_extract_markdown_keeps_all_posts_when_multiple_znc_exist_outside_discuss():
     html = """
     <html><body><main>

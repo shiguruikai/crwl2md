@@ -6,7 +6,7 @@ A Python CLI tool that crawls websites or converts HTML pages into clean Markdow
 
 ## Features
 
-- **Content extraction**: Targets the main body on Docusaurus, MkDocs Material, VitePress, MDN, Qiita, Zenn, etc., stripping navs, breadcrumbs, and edit links.
+- **Content extraction**: Targets the main body on Docusaurus, MkDocs Material, VitePress, MDN, Qiita, Zenn, note, etc., stripping navs, breadcrumbs, and edit links.
 - **Technical Markdown**: Preserves code fence languages, admonitions, ARIA tab panels, tables, and definition lists.
 - **Link rewriting & TOCs**: Rewrites internal links to relative `.md` paths and generates nested `index.md` files ordered by sidebar navigation.
 - **Dynamic & authenticated sites**: Playwright (Chromium) rendering with wait conditions, full-page scroll, Shadow DOM flattening, cookie/profile auth, and stealth mode.
