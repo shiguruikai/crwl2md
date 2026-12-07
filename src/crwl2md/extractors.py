@@ -13,7 +13,12 @@ from bs4.element import Comment, NavigableString, PageElement
 from markdownify import MarkdownConverter
 from pydantic import BaseModel
 
-from crwl2md.markdown_code import UNESCAPED_LT_PREFIX, escape_html_tag_starts, iter_lines_with_code_flag
+from crwl2md.markdown_code import (
+    UNESCAPED_LT_PREFIX,
+    code_span_ranges,
+    escape_html_tag_starts,
+    iter_lines_with_code_flag,
+)
 from crwl2md.urls import canonicalize_url, url_host
 
 
@@ -173,11 +178,46 @@ _BACKTICK_FENCE_RUN_RE = re.compile(r"`{3,}")
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
 _TASK_CHECKBOX_GAP_RE = re.compile(r"^(\[[ x]\])[ \t]+")
+# A list item whose first line is only an `<img>` tag, followed by more lines without a blank line in between.
+_LONE_IMG_FIRST_LINE_RE = re.compile(r"\A(<img\b[^<>\n]*>)[ \t]*\n(?=[ \t]*\S)")
 # Blank lines before the first code line of a <pre>; the first line's own indentation is kept.
 _PRE_LEADING_BLANK_RE = re.compile(r"^[ \n]*\n")
 _SRCSET_FIRST_URL_RE = re.compile(r"[\s,]*([^\s,]\S*)")
 _HEADING_TAGS: tuple[str, ...] = ("h1", "h2", "h3", "h4", "h5", "h6")
 _CODE_LINE_WRAPPER_TAGS = frozenset({"div", "p", "li"})
+# Elements that the converter puts on lines of their own, so no <br> is needed to separate them from text. Elements
+# that browsers lay out as blocks but markdownify renders inline (<figure>, <address>, <form>) are left out.
+_BLOCK_TAGS = frozenset(
+    {
+        "article",
+        "blockquote",
+        "caption",
+        "dd",
+        "details",
+        "div",
+        "dl",
+        "dt",
+        "figcaption",
+        *_HEADING_TAGS,
+        "hr",
+        "li",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    }
+)
+# Elements that the converter outputs even when they contain no text.
+_SELF_CONTENT_TAGS = frozenset({"hr", "img", "math"})
 _ACTIVE_NAV_CLASS_RE = re.compile(r"(?:^|[\s_-])(?:active|current)(?:$|[\s_-])", re.IGNORECASE)
 
 
@@ -293,6 +333,187 @@ def _strip_unwanted_dom_elements(container: Tag) -> None:
             and not anchor.get_text().strip("\u200b \t\r\n")
         ):
             anchor.decompose()
+
+
+def _is_blank(text: str) -> bool:
+    # `str.strip()` also removes no-break and ideographic spaces, which the Markdown cleanup trims from line ends.
+    return not text.replace("\u200b", "").strip()
+
+
+def _has_visible_content(node: PageElement) -> bool:
+    if isinstance(node, Comment):
+        return False
+    if isinstance(node, NavigableString):
+        return not _is_blank(str(node))
+    if not isinstance(node, Tag) or node.name == "br":
+        return False
+    if node.name in _SELF_CONTENT_TAGS:
+        return True
+    if node.name == "input":
+        # Only checkboxes inside list items are converted (to task list markers).
+        return str(node.get("type") or "").lower() == "checkbox"
+    return any(_has_visible_content(child) for child in node.children)
+
+
+def _is_block(node: PageElement | None) -> bool:
+    if not isinstance(node, Tag):
+        return False
+    # `_normalize_math` leaves display math as a `<math>` marker that is converted to a `$$` block.
+    return node.name in _BLOCK_TAGS or (node.name == "math" and node.get("data-crwl2md-display") == "block")
+
+
+def _depth(tag: Tag) -> int:
+    return sum(1 for _ in tag.parents)
+
+
+def _hoist_edge_line_breaks(breaks: list[Tag], container: Tag) -> None:
+    # A <br> at the edge of an inline element (`<b>bold<br></b>`) would break the emphasis markers around it, so it is
+    # moved out of the element. Deeper elements go first, so that a moved <br> can leave each enclosing element in turn.
+    inline_parents: dict[int, Tag] = {}
+    for br in breaks:
+        parent = br.parent
+        while isinstance(parent, Tag) and parent is not container and parent.name not in _BLOCK_TAGS:
+            inline_parents[id(parent)] = parent
+            parent = parent.parent
+
+    for element in sorted(inline_parents.values(), key=_depth, reverse=True):
+        children = list(element.children)
+        visible = [index for index, child in enumerate(children) if _has_visible_content(child)]
+        first_visible = visible[0] if visible else len(children)
+        last_visible = visible[-1] if visible else len(children)
+        for child in children[:first_visible]:
+            if isinstance(child, Tag) and child.name == "br":
+                element.insert_before(child.extract())
+        for child in reversed(children[last_visible + 1 :]):
+            if isinstance(child, Tag) and child.name == "br":
+                element.insert_after(child.extract())
+
+
+def _strip_redundant_line_breaks(container: Tag) -> None:
+    # A <br> separates lines only between two runs of inline content. At the edge of a block or next to another block
+    # it would become a stray backslash in Markdown (note writes `<p><br></p>` for blank lines).
+    breaks = [br for br in container.find_all("br") if br.find_parent("pre") is None]
+    _hoist_edge_line_breaks(breaks, container)
+
+    # Neighbors are looked up once per parent, as a long run of <br> would make per-break sibling scans quadratic.
+    parents = {id(br.parent): br.parent for br in breaks if isinstance(br.parent, Tag)}
+    for parent in parents.values():
+        children = list(parent.children)
+        visible = [_has_visible_content(child) for child in children]
+        previous_visible: list[PageElement | None] = []
+        last: PageElement | None = None
+        for child, is_visible in zip(children, visible, strict=True):
+            previous_visible.append(last)
+            if is_visible:
+                last = child
+        following: PageElement | None = None
+        for index in range(len(children) - 1, -1, -1):
+            child = children[index]
+            if isinstance(child, Tag) and child.name == "br":
+                before = previous_visible[index]
+                if before is None or following is None or _is_block(before) or _is_block(following):
+                    child.decompose()
+            elif visible[index]:
+                following = child
+
+
+def _unwrap_self_linked_images(container: Tag, base_url: str) -> None:
+    # Lightbox links (note `a[data-lightbox]`) point an image at its own URL, which adds nothing to the image.
+    for anchor in list(container.find_all("a", href=True)):
+        images = anchor.find_all("img")
+        if len(images) != 1 or not _is_blank(anchor.get_text()) or not _is_blank(str(anchor.get("title") or "")):
+            continue
+        href = str(anchor["href"]).strip()
+        src = _pick_image_src(images[0])
+        if href and src and urljoin(base_url, href) == urljoin(base_url, src):
+            anchor.unwrap()
+
+
+def _tighten_list_items(container: Tag) -> None:
+    # `<li><p>Item</p><ul>...</ul></li>` (note, Sphinx) would otherwise get a blank line between the item text and its
+    # nested list, which makes the whole list loose.
+    for item in container.find_all("li"):
+        paragraph, *nested_lists = [child for child in item.children if _has_visible_content(child)] or [None]
+        if (
+            not isinstance(paragraph, Tag)
+            or paragraph.name != "p"
+            or not nested_lists
+            or not all(isinstance(nested, Tag) and nested.name in ("ul", "ol") for nested in nested_lists)
+        ):
+            continue
+        # CommonMark lets an ordered list interrupt a paragraph only when it starts at 1.
+        first_list = nested_lists[0]
+        if isinstance(first_list, Tag) and first_list.name == "ol":
+            start = str(first_list.get("start") or "").strip()
+            if start.isdigit() and int(start) != 1:
+                continue
+        paragraph.unwrap()
+
+
+def _enclosing_block(node: PageElement, container: Tag) -> Tag:
+    return next(
+        (parent for parent in node.parents if parent is container or parent.name in _BLOCK_TAGS),
+        container,
+    )
+
+
+def _code_span_content(span: str) -> str:
+    fence_length = len(span) - len(span.lstrip("`"))
+    content = span[fence_length:-fence_length].replace("\r\n", " ").replace("\n", " ")
+    # CommonMark strips one space from each side when both are present and the content is not only spaces.
+    if len(content) >= 2 and content[0] == " " and content[-1] == " " and content.strip(" "):
+        content = content[1:-1]
+    return content
+
+
+def _convert_typed_code_spans(container: Tag, soup: BeautifulSoup) -> None:
+    # Backticks typed as text (note has no inline code) still form code spans in Markdown, which would show the
+    # backslash escapes added to the text inside them. Markdown pairs backticks across a whole paragraph, so the spans
+    # become <code> elements only when every backtick in the block pairs up within its own text node; the other blocks
+    # keep their backticks as escaped text.
+    texts_by_block: dict[int, list[NavigableString]] = {}
+    for text in container.find_all(string=True):
+        if (
+            not isinstance(text, NavigableString)
+            or isinstance(text, Comment)
+            or "`" not in text
+            or text.find_parent(["pre", "code", "kbd", "samp"]) is not None
+        ):
+            continue
+        texts_by_block.setdefault(id(_enclosing_block(text, container)), []).append(text)
+
+    for texts in texts_by_block.values():
+        ranges_by_text = [code_span_ranges(str(text)) for text in texts]
+        # A backslash in front of a backtick escapes it in Markdown, which changes the pairing.
+        if any(
+            "\\`" in text or sum(text.count("`", start, end) for start, end in ranges) != text.count("`")
+            for text, ranges in zip(texts, ranges_by_text, strict=True)
+        ):
+            continue
+        for text, ranges in zip(texts, ranges_by_text, strict=True):
+            _replace_code_spans(text, ranges, soup)
+
+
+def _replace_code_spans(text: NavigableString, ranges: list[tuple[int, int]], soup: BeautifulSoup) -> None:
+    value = str(text)
+    nodes: list[PageElement] = []
+    end = 0
+    for start, stop in ranges:
+        content = _code_span_content(value[start:stop])
+        # Spans without characters that escaping changes keep the backticks exactly as the author typed them.
+        if "*" not in content and "_" not in content and escape_html_tag_starts(content) == content:
+            continue
+        if start > end:
+            nodes.append(NavigableString(value[end:start]))
+        code = soup.new_tag("code")
+        code.string = content
+        nodes.append(code)
+        end = stop
+    if not nodes:
+        return
+    if end < len(value):
+        nodes.append(NavigableString(value[end:]))
+    text.replace_with(*nodes)
 
 
 def _normalize_admonitions(container: Tag, soup: BeautifulSoup) -> None:
@@ -515,6 +736,9 @@ class _DomMarkdownConverter(MarkdownConverter):
         stripped = text.lstrip(" \t\r\n")
         if stripped.startswith(("[ ] ", "[x] ")):
             text = _TASK_CHECKBOX_GAP_RE.sub(r"\1 ", stripped, count=1)
+        # A line holding only a tag starts a CommonMark HTML block, which runs on to the next blank line and would turn
+        # a nested list right below an image into raw text.
+        text = _LONE_IMG_FIRST_LINE_RE.sub(r"\1\n\n", text.lstrip(" \t\r\n"), count=1)
         return str(cast(Any, super()).convert_li(el, text, parent_tags))
 
     def convert_math(self, el: Tag, text: str, parent_tags: set[str]) -> str:
@@ -687,6 +911,10 @@ def extract_markdown(html: str, url: str = "") -> str:
     _normalize_math(target, soup)
     _normalize_embeds(target, soup)
     _strip_unwanted_dom_elements(target)
+    _convert_typed_code_spans(target, soup)
+    _unwrap_self_linked_images(target, effective_url)
+    _strip_redundant_line_breaks(target)
+    _tighten_list_items(target)
 
     converter = _DomMarkdownConverter(
         base_url=effective_url,
@@ -711,9 +939,18 @@ def _to_plain_text(inline_markdown: str) -> str:
     text = _HTML_IMG_TAG_RE.sub(r"\1", inline_markdown)
     text = _SUB_SUP_TAG_RE.sub(r"\1", text)
     text = _MD_LINK_RE.sub(r"\1", text)
-    text = _MD_FORMAT_RE.sub("", text)
-    text = _MD_ESCAPE_RE.sub(r"\1", text)
-    return re.sub(r"\s+", " ", text).strip()
+    # Inline code keeps its content, such as `**` or `__init__`, which formatting removal would otherwise strip.
+    pieces: list[str] = []
+    end = 0
+    for start, stop in code_span_ranges(text) if "`" in text else ():
+        pieces.extend((_strip_inline_formatting(text[end:start]), _code_span_content(text[start:stop])))
+        end = stop
+    pieces.append(_strip_inline_formatting(text[end:]))
+    return re.sub(r"\s+", " ", "".join(pieces)).strip()
+
+
+def _strip_inline_formatting(text: str) -> str:
+    return _MD_ESCAPE_RE.sub(r"\1", _MD_FORMAT_RE.sub("", text))
 
 
 def _extract_first_h1_from_markdown(markdown: str) -> str:

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Unwrap images that link to their own URL without a link title (such as lightbox links), keeping only the image.
+- Drop the blank line between a list item's paragraph and its nested list (`<li><p>Item</p><ul>`), which made the whole list loose.
+
+### Fixed
+
+- Fix line breaks at the start or end of a paragraph, or next to a block, appearing as stray backslashes, and a line break at the end of bold or italic text breaking the emphasis.
+- Fix backslashes showing up inside inline code formed by backticks typed in the page text.
+- Fix page titles and descriptions dropping the text of inline code that contains `*` or `_`.
+- Fix a nested list rendering as plain text when its list item starts with an image on a line of its own.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

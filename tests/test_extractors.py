@@ -514,6 +514,171 @@ def test_extract_markdown_keeps_line_breaks_as_backslash_breaks():
     assert "Line one\\\nLine two" in md
 
 
+def test_extract_markdown_drops_line_breaks_that_do_not_separate_inline_content():
+    html = """
+    <html><body><main>
+      <p>Intro</p>
+      <p><br></p>
+      <p><br>Leading break</p>
+      <p>Trailing break<br></p>
+      <p><strong>Bold<br></strong>after</p>
+      <p><a href="/x"><br>Link</a> tail</p>
+      <p><!-- comment --><br>After comment</p>
+      <p><em>Inside<br>emphasis</em></p>
+      <p>Blank<br><br>line</p>
+      <div><p>Above</p><br><p>Below</p></div>
+      <ul><li>Item<br><ul><li>Child</li></ul></li></ul>
+      <pre><code>keep<br>code</code></pre>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == (
+        "Intro\n\nLeading break\n\nTrailing break\n\n**Bold**\\\nafter\n\n[Link](/x) tail\n\nAfter comment"
+        "\n\n*Inside\\\nemphasis*\n\nBlank\\\n\\\nline\n\nAbove\n\nBelow\n\n- Item\n  - Child\n\n```\nkeep\ncode\n```"
+    )
+
+
+def test_extract_markdown_judges_line_breaks_by_what_the_neighbors_output():
+    html = """
+    <html><body><main>
+      <div>Before address<br><address>Address line</address></div>
+      <div>Before figure<br><figure><img src="https://example.com/a.png" alt="A"><figcaption>Caption</figcaption></figure></div>
+      <p>Before iframe<br><iframe src="https://example.com/embed"></iframe></p>
+      <p>Before space<br>&nbsp;&#x3000;</p>
+      <p>Before math<br><span class="katex-display"><span class="katex"><math><semantics><mi>x</mi><annotation encoding="application/x-tex">x^2</annotation></semantics></math></span></span></p>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == (
+        "Before address\\\nAddress line\n\n"
+        'Before figure\\\n<img src="https://example.com/a.png" alt="A">\n\nCaption\n\n'
+        "Before iframe\n\nBefore space\n\nBefore math\n\n$$\nx^2\n$$"
+    )
+
+
+def test_extract_markdown_converts_typed_backticks_to_inline_code_only_when_they_pair_up():
+    html = """
+    <html><body><main>
+      <p>Wrap `**` or `__` and `&lt;div&gt;` in backticks, but escape *this* and a_b.</p>
+      <p>Spans <b>between</b> `a*` and ` b_ ` stay paired, and ```plain``` stays as typed.</p>
+      <p>Only `plain` spans `here`.</p>
+      <p>Press the ` key (<b>backtick</b>), then type `&lt;script&gt;` to start.</p>
+      <p>Write \\`*not code*` here.</p>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == (
+        "Wrap `**` or `__` and `<div>` in backticks, but escape \\*this\\* and a\\_b.\n\n"
+        "Spans **between** `a*` and `b_` stay paired, and ```plain``` stays as typed.\n\n"
+        "Only `plain` spans `here`.\n\n"
+        "Press the ` key (**backtick**), then type `\\<script>` to start.\n\n"
+        "Write \\`\\*not code\\*` here."
+    )
+
+
+def test_extract_page_metadata_keeps_inline_code_text_in_title_and_description():
+    html = """
+    <html><body><main>
+      <h1>`**` と `__` の違い</h1>
+      <p>Call <code>__init__</code> or `*args` first.</p>
+    </main></body></html>
+    """
+    md = extract_markdown(html)
+
+    meta = extract_page_metadata(html, md)
+
+    assert meta.title == "** と __ の違い"
+    assert meta.description == "Call __init__ or *args first."
+
+
+def test_extract_markdown_unwraps_images_linking_to_themselves():
+    html = """
+    <html><body><main>
+      <p><a href="https://cdn.example.com/a.png" data-lightbox=""><img src="https://cdn.example.com/a.png" alt="Same"></a></p>
+      <p><a href="/img/b.png"><img src="https://example.com/img/b.png" alt="Relative"></a></p>
+      <p><a href="/img/c-large.png"><img src="/img/c-small.png" alt="Thumbnail"></a></p>
+      <p><a href="/img/d.png"><img src="/img/d.png" alt="Captioned"> Caption</a></p>
+      <p><a href="/img/e.png" title="Open full size"><img src="/img/e.png" alt="Titled"></a></p>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html, url="https://example.com/docs/page")
+
+    assert md == (
+        '<img src="https://cdn.example.com/a.png" alt="Same">\n\n'
+        '<img src="https://example.com/img/b.png" alt="Relative">\n\n'
+        '[<img src="https://example.com/img/c-small.png" alt="Thumbnail">](/img/c-large.png)\n\n'
+        '[<img src="https://example.com/img/d.png" alt="Captioned"> Caption](/img/d.png)\n\n'
+        '[<img src="https://example.com/img/e.png" alt="Titled">](/img/e.png "Open full size")'
+    )
+
+
+def test_extract_markdown_drops_blank_line_between_list_item_paragraph_and_nested_list():
+    html = """
+    <html><body><main>
+      <ul>
+        <li><p>Parent</p><ul><li><p>Child</p></li></ul></li>
+        <li><p>Sibling</p></li>
+      </ul>
+      <p>Ordered:</p>
+      <ol><li><p>First</p><ol><li><p>Nested</p></li></ol></li></ol>
+      <p>Emptied paragraph:</p>
+      <ul><li><p>Item</p><p><br></p><ul><li>Sub</li></ul></li></ul>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == (
+        "- Parent\n  - Child\n- Sibling\n\nOrdered:\n\n1. First\n   1. Nested\n\nEmptied paragraph:\n\n- Item\n  - Sub"
+    )
+
+
+def test_extract_markdown_separates_list_item_image_line_from_nested_list():
+    html = """
+    <html><body><main>
+      <ol><li><a href="https://example.com/a.png"><img src="https://example.com/a.png" alt="A"></a><ul><li>Linked</li></ul></li></ol>
+      <ul><li><p><img src="https://example.com/b.png" alt="B"></p><ul><li>Paragraph</li></ul></li></ul>
+      <p>Break:</p>
+      <ul><li><img src="https://example.com/c.png" alt="C"><br><ul><li>Break</li></ul></li></ul>
+      <p>Text after image:</p>
+      <ul><li><img src="https://example.com/d.png" alt="D"> caption<ul><li>Child</li></ul></li></ul>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == (
+        '1. <img src="https://example.com/a.png" alt="A">\n\n   - Linked\n\n'
+        '- <img src="https://example.com/b.png" alt="B">\n\n  - Paragraph\n\n'
+        'Break:\n\n- <img src="https://example.com/c.png" alt="C">\n\n  - Break\n\n'
+        'Text after image:\n\n- <img src="https://example.com/d.png" alt="D"> caption\n  - Child'
+    )
+
+
+def test_extract_markdown_keeps_blank_line_where_nested_list_cannot_follow_paragraph_text():
+    html = """
+    <html><body><main>
+      <ul><li><p>Steps continued</p><ol start="3"><li>Third</li><li>Fourth</li></ol></li></ul>
+      <p>Two paragraphs:</p>
+      <ul><li><p>First paragraph</p><p>Second paragraph</p><ul><li>Child</li></ul></li></ul>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html)
+
+    assert md == (
+        "- Steps continued\n\n  3. Third\n  4. Fourth\n\n"
+        "Two paragraphs:\n\n- First paragraph\n\n  Second paragraph\n\n  - Child"
+    )
+
+
 def test_extract_markdown_joins_code_lines_wrapped_in_block_elements():
     docusaurus_html = """
     <html><body><main><h1>Run</h1>

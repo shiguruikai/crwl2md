@@ -59,7 +59,8 @@ def iter_lines_with_code_flag(markdown: str) -> Iterator[tuple[str, bool]]:
                 open_quote_depth = 0
 
 
-def _code_span_ranges(line: str) -> list[tuple[int, int]]:
+def code_span_ranges(line: str) -> list[tuple[int, int]]:
+    """Return the `(start, end)` offsets of the inline code spans in `line`, backtick delimiters included."""
     # CommonMark: a code span opens with a backtick run and closes at the next run of exactly the same length.
     runs = [match.span() for match in _BACKTICK_RUN_RE.finditer(line)]
     closer_of: dict[int, int] = {}
@@ -84,7 +85,7 @@ def _code_span_ranges(line: str) -> list[tuple[int, int]]:
 
 def sub_outside_code_spans(pattern: re.Pattern[str], repl: Callable[[re.Match[str]], str], line: str) -> str:
     """Apply `pattern.sub` to a prose line while leaving matches that start inside an inline code span untouched."""
-    code_spans = _code_span_ranges(line) if "`" in line else []
+    code_spans = code_span_ranges(line) if "`" in line else []
 
     def guarded(match: re.Match[str]) -> str:
         if any(start <= match.start() < end for start, end in code_spans):
