@@ -1671,3 +1671,10 @@ def test_create_browser_crawler_wires_shadow_dom_strategy_and_shared_logger():
     assert isinstance(crawler.crawler_strategy, _shadow_dom_crawler_strategy_cls())
     assert crawler.crawler_strategy.logger is crawler.logger
     assert crawler.crawler_strategy.browser_manager.logger is crawler.logger
+
+
+def test_flatten_shadow_dom_js_stamps_shadow_marker_on_shadow_elements():
+    from crwl2md.extractors import SHADOW_DOM_ATTR
+
+    assert SHADOW_DOM_ATTR in _FLATTEN_SHADOW_DOM_JS
+    assert "if (inShadow && !node.hasAttribute(" in _FLATTEN_SHADOW_DOM_JS

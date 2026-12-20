@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 from crwl2md.extractors import (
     MAIN_CONTAINER_RULES,
+    SHADOW_DOM_ATTR,
     extract_base_url,
     extract_first_paragraph_description,
     extract_markdown,
@@ -120,6 +121,7 @@ _FLATTEN_SHADOW_DOM_JS = (
     "  }"
     "  parts.push('<', tag);"
     "  for (const a of node.attributes || []) parts.push(' ', a.name, '=\"', escAttr(a.value), '\"');"
+    f"  if (inShadow && !node.hasAttribute({json.dumps(SHADOW_DOM_ATTR)})) parts.push(' {SHADOW_DOM_ATTR}=\"\"');"
     "  parts.push('>');"
     "  if (node.namespaceURI === HTML_NS && VOID.has(tag)) return;"
     "  const childRaw = node.namespaceURI === HTML_NS && RAWTEXT.has(tag);"

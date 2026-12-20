@@ -1577,3 +1577,229 @@ def test_extract_markdown_handles_microsoft_learn_chrome_and_alerts():
     ):
         assert noise not in md
     assert generic_md == "# Generic Article\n\nBody text."
+
+
+def test_extract_markdown_prefers_light_dom_container_over_shadow_dom_widgets():
+    html = """
+    <html><body>
+      <floating-widget>
+        <div data-crwl2md-shadow="">
+          <main data-crwl2md-shadow=""><h1>Floating Widget</h1><p>Ignore me.</p></main>
+        </div>
+      </floating-widget>
+      <div class="wy-nav-content">
+        <div role="main" class="document">
+          <div itemprop="articleBody">
+            <h1>Best practices</h1>
+            <p>Real Sphinx documentation body.</p>
+          </div>
+        </div>
+      </div>
+      <readthedocs-flyout>
+        <div class="floating container bottom-right" data-crwl2md-shadow="">
+          <main class="closed" data-crwl2md-shadow="">
+            <dl data-crwl2md-shadow=""><dt data-crwl2md-shadow="">Languages</dt><dd data-crwl2md-shadow=""><a href="/en/">en</a></dd></dl>
+          </main>
+        </div>
+      </readthedocs-flyout>
+    </body></html>
+    """
+
+    md = extract_markdown(html, url="https://docs.godotengine.org/en/stable/tutorials/best_practices/index.html")
+    meta = extract_page_metadata(html, md)
+
+    assert md == "# Best practices\n\nReal Sphinx documentation body."
+    assert meta.title == "Best practices"
+    assert meta.description == "Real Sphinx documentation body."
+
+
+def test_extract_markdown_keeps_slotted_light_dom_main_and_falls_back_to_shadow_dom_app():
+    slotted_html = """
+    <html><body>
+      <floating-widget><main data-crwl2md-shadow=""><p>Widget</p></main></floating-widget>
+      <app-shell>
+        <div class="layout" data-crwl2md-shadow="">
+          <main><h1>Slotted Docs</h1><p>Projected from light DOM.</p></main>
+        </div>
+      </app-shell>
+    </body></html>
+    """
+    shadow_app_html = """
+    <html><body>
+      <docs-app>
+        <div class="shell" data-crwl2md-shadow="">
+          <main data-crwl2md-shadow=""><h1>Shadow App</h1><p>Rendered inside Shadow DOM.</p></main>
+        </div>
+      </docs-app>
+    </body></html>
+    """
+    unique_article_html = """
+    <html><body>
+      <article><h1>Blog Post</h1><p>Light-DOM article.</p></article>
+      <floating-widget><article data-crwl2md-shadow=""><p>Widget card.</p></article></floating-widget>
+    </body></html>
+    """
+
+    assert extract_markdown(slotted_html) == "# Slotted Docs\n\nProjected from light DOM."
+    assert extract_markdown(shadow_app_html) == "# Shadow App\n\nRendered inside Shadow DOM."
+    assert extract_markdown(unique_article_html) == "# Blog Post\n\nLight-DOM article."
+
+
+def test_extract_markdown_ignores_readthedocs_widgets_even_without_shadow_marker_or_landmarks():
+    local_saved_html = """
+    <html><body>
+      <div role="main" class="document">
+        <h1>Local Sphinx Page</h1>
+        <p>Saved without shadow markers.</p>
+      </div>
+      <readthedocs-flyout>
+        <div class="floating"><main class="closed"><dl><dt>Versions</dt><dd>stable</dd></dl></main></div>
+      </readthedocs-flyout>
+    </body></html>
+    """
+    no_landmark_rtd_html = """
+    <html><body>
+      <div class="body">
+        <h1>Legacy Sphinx Page</h1>
+        <p>No main landmark in light DOM.</p>
+      </div>
+      <readthedocs-flyout>
+        <div data-crwl2md-shadow=""><main class="closed" data-crwl2md-shadow=""><p>Flyout menu</p></main></div>
+      </readthedocs-flyout>
+      <readthedocs-search class="raised floating">
+        <div data-crwl2md-shadow=""><p data-crwl2md-shadow="">Search modal</p></div>
+      </readthedocs-search>
+      <div class="rst-versions" role="note"><p>Read the Docs v: stable</p></div>
+    </body></html>
+    """
+
+    assert extract_markdown(local_saved_html) == "# Local Sphinx Page\n\nSaved without shadow markers."
+    assert extract_markdown(no_landmark_rtd_html) == "# Legacy Sphinx Page\n\nNo main landmark in light DOM."
+
+
+def test_extract_markdown_strips_godot_and_sphinx_rtd_chrome_and_self_permalinks():
+    html = """
+    <html><body>
+      <div role="main" class="document">
+        <div itemprop="articleBody">
+          <section id="node">
+            <h1>Node<a class="headerlink" href="#node" title="Link to this heading">\uf0c1</a></h1>
+            <p class="classref-signal" id="class-node-signal-ready">
+              <strong>ready</strong>() <a class="reference internal" href="#class-node-signal-ready"><span class="std std-ref">🔗</span></a>
+            </p>
+            <p id="p1">See <a href="#other">🔗</a> and <a href="#p1">docs</a>.</p>
+            <div class="rst-footer-buttons" role="navigation">
+              <a href="prev.html">Previous</a>
+              <a href="next.html">Next</a>
+            </div>
+          </section>
+          <div id="godot-giscus">
+            <div class="rst-footer-buttons" role="navigation">
+              <a href="prev.html">Previous</a>
+              <a href="next.html">Next</a>
+            </div>
+            <hr>
+            <h2>User-contributed notes</h2>
+            <p><em>Please read the User-contributed notes policy before submitting a comment.</em></p>
+          </div>
+        </div>
+        <footer><p>Built with Sphinx</p></footer>
+      </div>
+    </body></html>
+    """
+
+    md = extract_markdown(html, url="https://docs.godotengine.org/en/stable/classes/class_node.html")
+
+    assert md == "# Node\n\n**ready**()\n\nSee [🔗](#other) and [docs](#p1)."
+
+
+def test_extract_markdown_separates_bare_image_from_following_blockquote():
+    html = """
+    <html><body><main>
+      <section>
+        <p>Before</p>
+        <img src="/img/diagram.png" alt="Diagram">
+        <div class="admonition note">
+          <p class="admonition-title">Note</p>
+          <p>After image.</p>
+        </div>
+        <table>
+          <thead><tr><th>Quote</th></tr></thead>
+          <tbody><tr><td><blockquote>Inline</blockquote></td></tr></tbody>
+        </table>
+      </section>
+    </main></body></html>
+    """
+
+    md = extract_markdown(html, url="https://example.com/guide/")
+
+    assert (
+        'Before\n\n<img src="https://example.com/img/diagram.png" alt="Diagram">\n\n> **Note**\n>\n> After image.' in md
+    )
+    assert "| Inline |" in md
+
+
+def test_extract_sidebar_links_supports_sphinx_rtd_sidebar_and_current_hash_link():
+    sphinx_html = """
+    <html><body>
+      <nav class="wy-nav-side">
+        <ul>
+          <li class="toctree-l1 current">
+            <a class="reference internal current" href="#">Best practices</a>
+            <ul>
+              <li class="toctree-l2"><a class="reference internal" href="introduction_best_practices.html">Introduction</a></li>
+              <li class="toctree-l2"><a class="reference internal" href="scene_organization.html">Scene organization</a></li>
+            </ul>
+          </li>
+        </ul>
+      </nav>
+      <nav class="wy-nav-top"><a href="../../index.html">Godot</a></nav>
+      <shadow-widget>
+        <aside data-crwl2md-shadow=""><nav data-crwl2md-shadow=""><a href="/wrong">Wrong</a></nav></aside>
+      </shadow-widget>
+      <readthedocs-flyout><nav><a href="/flyout">Flyout</a></nav></readthedocs-flyout>
+    </body></html>
+    """
+    parent_toggle_html = """
+    <html><body>
+      <aside><nav>
+        <ul>
+          <li class="active">
+            <a href="#">Category</a>
+            <ul>
+              <li><a href="/docs/intro">Intro</a></li>
+              <li class="active"><a href="#">Current</a></li>
+              <li><a href="/docs/next">Next</a></li>
+            </ul>
+          </li>
+        </ul>
+      </nav></aside>
+    </body></html>
+    """
+    shadow_only_sidebar_html = """
+    <html><body>
+      <docs-app>
+        <aside data-crwl2md-shadow="">
+          <nav data-crwl2md-shadow=""><a href="/docs/a">A</a><a href="/docs/b">B</a></nav>
+        </aside>
+      </docs-app>
+    </body></html>
+    """
+
+    sphinx_links = extract_sidebar_links(
+        sphinx_html, "https://docs.godotengine.org/en/stable/tutorials/best_practices/index.html"
+    )
+    toggle_links = extract_sidebar_links(parent_toggle_html, "https://example.com/docs/current")
+    shadow_links = extract_sidebar_links(shadow_only_sidebar_html, "https://example.com/docs/a")
+
+    assert sphinx_links == [
+        "https://docs.godotengine.org/en/stable/tutorials/best_practices/index.html",
+        "https://docs.godotengine.org/en/stable/tutorials/best_practices/introduction_best_practices.html",
+        "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html",
+    ]
+    assert toggle_links == [
+        "https://example.com/docs/intro",
+        "https://example.com/docs/current",
+        "https://example.com/docs/next",
+    ]
+    assert shadow_links == ["https://example.com/docs/a", "https://example.com/docs/b"]

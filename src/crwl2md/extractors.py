@@ -55,6 +55,10 @@ MAIN_CONTAINER_RULES: tuple[MainContainerRule, ...] = (
     MainContainerRule("article:not(article article)", unique=True),
 )
 
+# Attribute stamped by `_FLATTEN_SHADOW_DOM_JS` on elements serialized from inside a ShadowRoot so container and
+# sidebar selection can prefer light-DOM landmarks before falling back to Shadow DOM apps.
+SHADOW_DOM_ATTR = "data-crwl2md-shadow"
+
 # Non-content HTML elements inside main containers across tested documentation frameworks:
 # - nav, footer: In-page navigation (breadcrumbs, pagination, footers) inside <main> (Docusaurus, VitePress, Zensical).
 # - aside: Secondary sidebars, TOC panels, and announcement banners (MDN .layout__right-sidebar, VitePress, Zensical).
@@ -75,7 +79,9 @@ _UNWANTED_TAGS: tuple[str, ...] = (
 
 # Framework-specific UI chrome and metadata blocks verified on live documentation sites:
 # - .breadcrumbs, [aria-label*="breadcrumb" i]: Breadcrumb trails (Docusaurus).
-# - .pagination-nav: Prev/next page navigation blocks (Docusaurus).
+# - .pagination-nav, .rst-footer-buttons: Prev/next page navigation blocks (Docusaurus, Sphinx RTD theme).
+# - .rst-versions: Classic Read the Docs floating version switcher (Sphinx RTD theme).
+# - #godot-giscus: Godot Docs user-contributed notes widget and policy banner embedded inside the article body.
 # - .table-of-contents, .theme-doc-toc-mobile, .theme-doc-toc-desktop, .toc: In-page TOCs (Docusaurus, MkDocs).
 # - .theme-edit-this-page, .theme-doc-footer: Edit links and doc footers (Docusaurus).
 # - .md-content__button: Action icon buttons ("Edit this page", "Copy as Markdown") inside content (Zensical / Material).
@@ -94,6 +100,9 @@ _UNWANTED_SELECTORS: tuple[str, ...] = (
     ".breadcrumbs",
     '[aria-label*="breadcrumb" i]',
     ".pagination-nav",
+    ".rst-footer-buttons",
+    ".rst-versions",
+    "#godot-giscus",
     ".table-of-contents",
     ".theme-doc-toc-mobile",
     ".theme-doc-toc-desktop",
@@ -143,6 +152,7 @@ _ICON_FONT_SELECTORS: tuple[str, ...] = (
 # - aside nav, .VPSidebar: Standard <aside><nav> and VitePress sidebar (Docusaurus, VitePress, MDN).
 # - nav.menu: Docusaurus standalone sidebar nav (<nav class="menu">).
 # - .md-sidebar--primary: MkDocs Material / Zensical primary left navigation sidebar.
+# - .wy-nav-side: Sphinx Read the Docs theme primary left navigation sidebar.
 # - .bs-sidebar, .bd-sidebar, .sidebar: MkDocs default theme, PyData Sphinx theme, and generic sidebar containers.
 # - aside, nav: Generic fallbacks when no framework-specific sidebar container is present.
 _SIDEBAR_SELECTORS: tuple[str, ...] = (
@@ -150,6 +160,7 @@ _SIDEBAR_SELECTORS: tuple[str, ...] = (
     "nav.menu",
     ".md-sidebar--primary",
     ".VPSidebar",
+    ".wy-nav-side",
     ".bs-sidebar",
     ".bd-sidebar",
     ".sidebar",
@@ -163,8 +174,9 @@ _CODE_LANG_CLASS_RE = re.compile(r"^(?:language|highlight-source|highlight)-([a-
 _CODE_LANG_SHORT_CLASS_RE = re.compile(r"^lang-([a-zA-Z0-9_+-]+)$")
 # Sphinx emits `highlight-default` / `highlight-none`, and Highlight.js emits `language-undefined`, when no language is set.
 _NON_LANGUAGE_NAMES = frozenset({"default", "none", "null", "plain", "plaintext", "text", "txt", "undefined"})
-# Matches empty or symbol-only heading permalink anchors (\u200b in Docusaurus/VitePress, #/¶ in Zensical, \uf0c1 in MkDocs).
-_HEADING_ANCHOR_TEXT_RE = re.compile(r"^[\u200b#\u00b6\uf0c1\s]*$")
+# Matches empty or symbol-only permalink anchors (\u200b in Docusaurus/VitePress, #/¶ in Zensical, \uf0c1 in MkDocs/Sphinx,
+# and 🔗 in Godot class reference signatures).
+_HEADING_ANCHOR_TEXT_RE = re.compile(r"^[\u200b#\u00b6\uf0c1\U0001f517\ufe0e\ufe0f\s]*$")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 # An odd run of backslashes before `<` marks literal text that `escape_html_tag_starts` kept from becoming a tag; the
 # even run in front of a real tag is captured so that removing the tag keeps it.
@@ -307,12 +319,25 @@ def _label_tab_panels(container: Tag, soup: BeautifulSoup) -> None:
         tablist.decompose()
 
 
+def _is_non_content_widget_tag(tag: Tag) -> bool:
+    # Read the Docs injects floating Web Components (`<readthedocs-flyout>`, `<readthedocs-search>`, ...)
+    # whose flattened Shadow DOM may include `<main>` or other landmarks that are not page content.
+    return tag.name.startswith("readthedocs-")
+
+
+def _is_inside_non_content_widget(tag: Tag) -> bool:
+    return _is_non_content_widget_tag(tag) or any(_is_non_content_widget_tag(parent) for parent in tag.parents)
+
+
 def _strip_unwanted_dom_elements(container: Tag) -> None:
     # Headers are judged before <nav> removal so that navigation banners are still recognizable.
     for header in list(container.find_all("header")):
         # Preserve title headers (<header><h1>...</h1></header>, <section><header><h2>...) while dropping banners.
         if header.get("role") == "banner" or header.find("nav") is not None or header.find(_HEADING_TAGS) is None:
             header.decompose()
+
+    for el in list(container.find_all(_is_non_content_widget_tag)):
+        el.decompose()
 
     for el in container.find_all(list(_UNWANTED_TAGS)):
         el.decompose()
@@ -328,12 +353,18 @@ def _strip_unwanted_dom_elements(container: Tag) -> None:
                 # MDN wraps heading text in `<a class="heading-anchor" href="#...">Title</a>`; unwrap self-links.
                 anchor.unwrap()
 
-    # Icon-only anchors lose their content above and would otherwise render as empty `[](...)` links.
+    # Icon-only anchors lose their content above and would otherwise render as empty `[](...)` links;
+    # self-referential symbol-only permalink anchors (such as Godot class reference `<p id="..."><a href="#...">🔗</a>`)
+    # also point to HTML anchors that do not exist in the Markdown output.
     for anchor in list(container.find_all("a")):
-        if (
-            anchor.find_parent("pre") is None
-            and anchor.find("img") is None
-            and not anchor.get_text().strip("\u200b \t\r\n")
+        if anchor.find_parent("pre") is not None or anchor.find("img") is not None:
+            continue
+        text = anchor.get_text()
+        if not text.strip("\u200b \t\r\n") or (
+            isinstance(anchor.parent, Tag)
+            and (parent_id := str(anchor.parent.get("id") or "").strip())
+            and str(anchor.get("href") or "").strip() == f"#{parent_id}"
+            and _HEADING_ANCHOR_TEXT_RE.match(text)
         ):
             anchor.decompose()
 
@@ -798,6 +829,19 @@ class _DomMarkdownConverter(MarkdownConverter):
         text = _LONE_IMG_FIRST_LINE_RE.sub(r"\1\n\n", text.lstrip(" \t\r\n"), count=1)
         return str(cast(Any, super()).convert_li(el, text, parent_tags))
 
+    def convert_blockquote(self, el: Tag, text: str, parent_tags: set[str]) -> str:
+        result = str(cast(Any, super()).convert_blockquote(el, text, parent_tags))
+        # markdownify emits a single leading newline for blockquotes, which leaves a preceding bare `<img>`
+        # (a CommonMark type-7 HTML block) without the blank line needed to end the HTML block before `>`.
+        if (
+            "_inline" not in parent_tags
+            and result.startswith("\n")
+            and not result.startswith("\n\n")
+            and result.strip()
+        ):
+            return "\n" + result
+        return result
+
     def convert_math(self, el: Tag, text: str, parent_tags: set[str]) -> str:
         if el.has_attr("data-crwl2md-tex"):
             tex = str(el["data-crwl2md-tex"]).strip()
@@ -901,11 +945,26 @@ def extract_base_url(html: str, page_url: str = "") -> str:
     return _resolve_base_url(BeautifulSoup(html, "lxml"), page_url)
 
 
-def _select_main_container(soup: BeautifulSoup) -> Tag:
+def _match_main_container(soup: BeautifulSoup, *, include_shadow: bool) -> Tag | None:
     for rule in MAIN_CONTAINER_RULES:
-        matches = soup.select(rule.selector, limit=2 if rule.unique else 1)
-        if len(matches) == 1:
+        matches = [
+            el
+            for el in soup.select(rule.selector)
+            if (include_shadow or not el.has_attr(SHADOW_DOM_ATTR)) and not _is_inside_non_content_widget(el)
+        ]
+        if len(matches) == 1 or (len(matches) > 1 and not rule.unique):
             return matches[0]
+    return None
+
+
+def _select_main_container(soup: BeautifulSoup) -> Tag:
+    # Prefer light-DOM landmarks first (matching browser `querySelectorAll` semantics) so that floating
+    # Web Components whose flattened Shadow DOM contains `<main>` or `<article>` never override the page body.
+    # Fall back to Shadow DOM containers only when the page itself is rendered inside a Web Component.
+    if (target := _match_main_container(soup, include_shadow=False)) is not None:
+        return target
+    if (target := _match_main_container(soup, include_shadow=True)) is not None:
+        return target
     body = soup.select_one("body")
     return body if body is not None else soup
 
@@ -1120,25 +1179,39 @@ def _is_active_leaf_nav_item(li: Tag) -> bool:
     return False
 
 
-def extract_sidebar_links(html: str, base_url: str) -> list[str]:
-    """Extract ordered, same-host document URLs from sidebar navigation DOM."""
-    if not html.strip():
-        return []
-
-    soup = BeautifulSoup(html, "lxml")
-    effective_base = _resolve_base_url(soup, base_url)
-    # Hosts and duplicates are compared by canonical URL, as the sidebar may spell a URL differently from `base_url`
-    # (raw non-ASCII characters against Chromium's percent-encoding, an IDN against Punycode, or a default port).
-    base_host = url_host(canonicalize_url(base_url)) if base_url else ""
-    clean_base_url = (
-        urlparse(base_url)._replace(fragment="").geturl() if base_url.startswith(("http://", "https://")) else ""
+def _is_active_nav_anchor(anchor: Tag) -> bool:
+    if (
+        str(anchor.get("aria-current") or "").lower() == "page"
+        or _ACTIVE_NAV_CLASS_RE.search(_tag_classes_str(anchor)) is not None
+    ):
+        return True
+    parent = anchor.parent
+    return (
+        isinstance(parent, Tag)
+        and parent.name == "li"
+        and parent.find(["ul", "ol"]) is None
+        and (
+            str(parent.get("aria-current") or "").lower() == "page"
+            or _ACTIVE_NAV_CLASS_RE.search(_tag_classes_str(parent)) is not None
+        )
     )
 
+
+def _collect_sidebar_links(
+    soup: BeautifulSoup,
+    effective_base: str,
+    base_host: str,
+    clean_base_url: str,
+    *,
+    include_shadow: bool,
+) -> list[str]:
     candidate_links: list[str] = []
     seen: set[str] = set()
 
     for selector in _SIDEBAR_SELECTORS:
         for container in soup.select(selector):
+            if (not include_shadow and container.has_attr(SHADOW_DOM_ATTR)) or _is_inside_non_content_widget(container):
+                continue
             aria_label = str(container.get("aria-label") or "").lower()
             classes = _tag_classes_str(container).lower()
             if "breadcrumb" in aria_label or "pagination" in classes or "table-of-contents" in classes:
@@ -1147,6 +1220,8 @@ def extract_sidebar_links(html: str, base_url: str) -> list[str]:
             container_entries: list[tuple[bool, str]] = []
             anchor_keys: set[str] = set()
             for node in container.find_all(["a", "li"]):
+                if _is_inside_non_content_widget(node):
+                    continue
                 if node.name == "li":
                     # Themes such as mkdocs-terminal render the active page in the sidebar as `<span class="...--active">`
                     # without an `<a>` tag; record `base_url` at that slot so it keeps its sidebar position in `index.md`.
@@ -1157,6 +1232,11 @@ def extract_sidebar_links(html: str, base_url: str) -> list[str]:
                 if not node.has_attr("href"):
                     continue
                 href = str(node["href"]).strip()
+                if href == "#":
+                    # Sphinx themes render the active page in the sidebar as `<a class="reference internal current" href="#">`.
+                    if clean_base_url and _is_active_nav_anchor(node):
+                        container_entries.append((False, clean_base_url))
+                    continue
                 if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
                     continue
 
@@ -1187,3 +1267,22 @@ def extract_sidebar_links(html: str, base_url: str) -> list[str]:
             break
 
     return candidate_links
+
+
+def extract_sidebar_links(html: str, base_url: str) -> list[str]:
+    """Extract ordered, same-host document URLs from sidebar navigation DOM."""
+    if not html.strip():
+        return []
+
+    soup = BeautifulSoup(html, "lxml")
+    effective_base = _resolve_base_url(soup, base_url)
+    # Hosts and duplicates are compared by canonical URL, as the sidebar may spell a URL differently from `base_url`
+    # (raw non-ASCII characters against Chromium's percent-encoding, an IDN against Punycode, or a default port).
+    base_host = url_host(canonicalize_url(base_url)) if base_url else ""
+    clean_base_url = (
+        urlparse(base_url)._replace(fragment="").geturl() if base_url.startswith(("http://", "https://")) else ""
+    )
+
+    if links := _collect_sidebar_links(soup, effective_base, base_host, clean_base_url, include_shadow=False):
+        return links
+    return _collect_sidebar_links(soup, effective_base, base_host, clean_base_url, include_shadow=True)

@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix backslashes showing up inside inline code formed by backticks typed in the page text.
 - Fix page titles and descriptions dropping the text of inline code that contains `*` or `_`.
 - Fix a nested list rendering as plain text when its list item starts with an image on a line of its own.
+- Fix Read the Docs sites (such as Godot Docs) and pages with floating Shadow DOM widgets outputting only the widget instead of the page body when the widget's Shadow DOM contains a `<main>` element.
+- Strip Read the Docs overlay widgets (`<readthedocs-*>`, `.rst-versions`), Sphinx Read the Docs footer pagination (`.rst-footer-buttons`), Godot user-contributed notes (`#godot-giscus`), and self-referential symbol-only permalink icons (such as `🔗`).
+- Fix `index.md` placing the current Sphinx page at the end when the sidebar links to it with `href="#"`.
+- Fix blockquotes and admonitions immediately following a standalone image rendering without the blank line CommonMark requires.
 
 ## [0.3.0] - 2026-12-05
 
