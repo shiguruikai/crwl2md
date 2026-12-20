@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
 ### Added
 
 - Extract the title and body of note articles, dropping the header image, author bar, paywall, hashtags, and recommendations, and turn embedded note articles, link cards, and videos into links.
@@ -77,7 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Public Python API (`extract_markdown`, `convert_single`, `convert_single_sync`, `crawl_site`, `crawl_site_sync`, `CrawlConfig`, `CrawlSummary`, `install_browser`, `BrowserNotInstalledError`).
 - Agent Skill for AI coding agents in `skills/crwl2md/SKILL.md`.
 
-[unreleased]: https://github.com/shiguruikai/crwl2md/compare/v0.3.0...HEAD
+[unreleased]: https://github.com/shiguruikai/crwl2md/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/shiguruikai/crwl2md/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/shiguruikai/crwl2md/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/shiguruikai/crwl2md/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/shiguruikai/crwl2md/releases/tag/v0.1.0
